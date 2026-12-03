@@ -21,9 +21,14 @@ main LMS/CRM backend (backend team) integrate with it through a documented REST 
    every reply ("this is the same *sein* rule as last time"). Students practise with drills built from **their own sentences**.
 2. **Course-grounded tutor**: answers come from the teacher's own material, with citations. It says so when the material
    doesn't cover a question and can hand the question to the teacher.
-3. **Speaking Room**: voice roleplays of real situations (bakery, doctor's appointment, Ausbildung interview), with live goals,
-   natural corrections, a feedback report and pronunciation practice.
-4. **Free and local by default**: runs with **no API key**. It uses a local model through Ollama, falls back to a
+3. **Speaking Room with a voice orb**: hands-free conversation like ChatGPT voice. The orb reacts to your voice, the
+   reply starts after about a second (sentence streaming), you can interrupt, and the partner waits patiently like a
+   teacher. Eight real-life roleplays (bakery, doctor, Ausbildung interview, restaurant, train, WG, Bürgeramt, free talk).
+4. **Real-time and episodic memory**: every screen updates live; the tutor greets you with what you did last time;
+   past conversations resume on any device.
+5. **Practice tests** (48 questions, 12 lessons) including an **adaptive test built from your Error DNA**; every answer
+   updates the memory.
+6. **Free and local by default**: runs with **no API key**. It uses a local model through Ollama, falls back to a
    deterministic offline mode, and uses the browser's built-in speech. Paid providers are a config switch.
 
 ## Quick start (Windows)
@@ -43,4 +48,5 @@ Then open http://localhost:8100/demo. For the live AI model, install [Ollama](ht
 | Backend (LMS/CRM) | Users, auth, courses, enrolments, tenants | Server-to-server REST with `X-Service-Key` + identity headers |
 | **AI (this repo)** | Tutor, retrieval, Learner Memory, speaking engine, AI safety, usage metering | n/a |
 
-Integration details: [docs/03-api-contract.md](docs/03-api-contract.md).
+Integration details: [docs/12-integration-guide.md](docs/12-integration-guide.md) and [docs/03-api-contract.md](docs/03-api-contract.md).
+Scale and latency: [docs/13-performance-and-scale.md](docs/13-performance-and-scale.md). Docker: `docker compose up --build`.

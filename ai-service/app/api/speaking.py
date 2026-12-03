@@ -1,7 +1,10 @@
 """Speaking Room endpoints (voice roleplay). The client does speech-to-text / text-to-speech."""
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 
 from ..security import Identity, get_identity
 from ..speaking import engine
@@ -24,6 +27,29 @@ def start(body: SpeakingStart, identity: Identity = Depends(get_identity)):
 @router.post("/sessions/{session_id}/turns", summary="Send the learner's transcribed turn, get the AI reply")
 async def turn(session_id: str, body: SpeakingTurn, identity: Identity = Depends(get_identity)):
     return await engine.learner_turn(identity, session_id, body.text, body.confidence)
+
+
+@router.post(
+    "/sessions/{session_id}/turns/stream",
+    summary="Low-latency spoken turn (SSE): instant feedback, then each sentence as soon as it is ready",
+    description="Events: `feedback` (corrections + goals, ~ms), `sentence` (speak it immediately; queue the next), "
+                "`done` (full text + latency). Start text-to-speech on the first `sentence` event.",
+)
+async def turn_stream(session_id: str, body: SpeakingTurn, identity: Identity = Depends(get_identity)):
+    gen = engine.learner_turn_stream(identity, session_id, body.text, body.confidence, body.interrupted)
+    first = await gen.__anext__()  # raise 404/409 as real HTTP errors before streaming starts
+
+    async def stream():
+        for ev in [first]:
+            yield f"event: {ev.pop('event')}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+        try:
+            async for ev in gen:
+                yield f"event: {ev.pop('event')}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+        except Exception as exc:  # pragma: no cover
+            yield f"event: error\ndata: {json.dumps({'message': str(exc)})}\n\n"
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.post("/sessions/{session_id}/end", summary="End the session and get the feedback report")

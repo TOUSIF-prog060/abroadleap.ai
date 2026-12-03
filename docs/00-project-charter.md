@@ -33,4 +33,4 @@ client can use live.
 3. The student gets drills built from **their own past sentences**, and mastery visibly changes.
 4. A teacher can upload material, test retrieval, see class-wide weak patterns and answer escalated questions.
 5. Works fully offline with zero setup beyond Python; better answers when Ollama is running.
-6. All 35 automated tests pass (tenant isolation, permissions, grounding, memory, speaking, safety).
+6. All 59 automated tests pass (tenant isolation, permissions, grounding, memory, speaking, safety).

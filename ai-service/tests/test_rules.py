@@ -14,6 +14,13 @@ ERRORS = [
     ("Sie bleibt nach Hause.", "nach_zu_hause", "Sie bleibt zu Hause."),
     ("Ich bin kalt.", "dative_feeling", "Mir ist kalt."),
     ("Ich lerne deutsch.", "noun_capitalization", "Ich lerne Deutsch."),
+    ("Ich weiß, dass er hat keine Zeit.", "verb_final_subordinate", "Ich weiß, dass er keine Zeit hat."),
+    ("Ich lerne Deutsch, weil ich will in Deutschland arbeiten.", "verb_final_subordinate",
+     "Ich lerne Deutsch, weil ich in Deutschland arbeiten will."),
+    ("Ich aufstehe um 7 Uhr.", "separable_verb", "Ich stehe um 7 Uhr auf."),
+    ("Er anruft seine Mutter.", "separable_verb", "Er ruft seine Mutter an."),
+    ("Ich kann sprechen Deutsch.", "modal_infinitive_end", "Ich kann Deutsch sprechen."),
+    ("Ich habe 22 Jahre.", "age_expression", "Ich bin 22 Jahre alt."),
 ]
 
 CORRECT = [
@@ -26,6 +33,15 @@ CORRECT = [
     "Ich habe einen Bruder und eine Schwester.",
     "What is the accusative?",
     "Morgen er gehen zur Schule.",  # conjugation error too: rules must not produce "Morgen gehen er"
+    "Ich lerne Deutsch, weil ich in Deutschland arbeiten will.",
+    "Ich weiß, dass sie kommt.",
+    "Weil ich früh aufstehe, bin ich müde.",
+    "Ich stehe um 7 Uhr auf.",
+    "Ich muss früh aufstehen.",
+    "Ich kann gut schwimmen.",
+    "Ich möchte essen und trinken.",
+    "Ich bin 22 Jahre alt.",
+    "Ich habe zwei Brüder.",
 ]
 
 

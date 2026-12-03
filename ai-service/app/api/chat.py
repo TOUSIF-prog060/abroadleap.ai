@@ -66,15 +66,17 @@ async def chat_sync(tutor_id: str, body: ChatRequest, identity: Identity = Depen
     }
 
 
-@router.get("/conversations", summary="List the current user's conversations")
-def list_conversations(tutor_id: str | None = None, identity: Identity = Depends(get_identity)):
-    sql = ("SELECT c.*, (SELECT content FROM messages m WHERE m.conversation_id=c.id AND m.role='user' "
-           "ORDER BY created_at LIMIT 1) AS first_message FROM conversations c WHERE c.tenant_id=? AND c.student_id=?")
+@router.get("/conversations", summary="List the current user's past conversations (newest first)")
+def list_conversations(tutor_id: str | None = None, limit: int = 30, identity: Identity = Depends(get_identity)):
+    sql = ("SELECT c.id, c.tutor_id, c.title, c.message_count, c.created_at, "
+           "COALESCE(c.last_message_at, c.created_at) AS last_message_at, "
+           "(SELECT COUNT(*) FROM learner_errors e JOIN messages m ON m.id=e.ref_id WHERE m.conversation_id=c.id) "
+           "AS mistakes FROM conversations c WHERE c.tenant_id=? AND c.student_id=? AND c.message_count>0")
     params: list = [identity.tenant_id, identity.user_id]
     if tutor_id:
         sql += " AND c.tutor_id=?"
         params.append(tutor_id)
-    return db.query(sql + " ORDER BY c.created_at DESC LIMIT 50", params)
+    return db.query(sql + " ORDER BY last_message_at DESC LIMIT ?", [*params, min(limit, 100)])
 
 
 @router.get("/conversations/{conversation_id}/messages", summary="Conversation history")

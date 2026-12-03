@@ -1,0 +1,25 @@
+# Local/staging stack: AI service + Ollama (free local models).
+#   docker compose up --build
+#   docker compose exec ollama ollama pull qwen2.5:7b
+#   docker compose exec ollama ollama pull bge-m3
+#   then: curl -X POST localhost:8100/v1/admin/providers/refresh -H "X-Tenant-Id: germanleap" -H "X-User-Id: tch_anna" -H "X-User-Role: teacher"
+services:
+  ai-service:
+    build: .
+    ports: ["8100:8100"]
+    environment:
+      LLM_PROVIDER: auto
+      EMBED_PROVIDER: auto
+      OLLAMA_URL: http://ollama:11434
+      DB_PATH: /app/data/leaptutor.db
+      SERVICE_KEY: ${SERVICE_KEY:-}
+    volumes: ["ai-data:/app/data"]
+    depends_on: [ollama]
+  ollama:
+    image: ollama/ollama:latest
+    volumes: ["ollama:/root/.ollama"]
+    # GPU (NVIDIA): uncomment
+    # deploy: { resources: { reservations: { devices: [{ capabilities: [gpu] }] } } }
+volumes:
+  ai-data:
+  ollama:

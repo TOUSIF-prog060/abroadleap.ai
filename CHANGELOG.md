@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.0] - 2026-12-04 · Conversation, real-time memory, tests
+### Added
+- **Voice orb** conversation mode: hands-free, on-device VAD + adaptive endpointing, audio-reactive orb with 5 states,
+  sentence-by-sentence speech, barge-in, teacher-like silence nudges, latency meter, TTS watchdog (`demo/voice.js`).
+- `POST /v1/speaking/sessions/{id}/turns/stream`: instant `feedback` event, then `sentence` events.
+- **Real-time Learner Memory**: event bus + `GET /v1/memory/{id}/stream` (SSE); live activity feed in the UI.
+- **Episodic memory**: recent sessions in tutor/speaking prompts, "Welcome back" on new conversations,
+  `GET /v1/memory/{id}/journey`, past conversations list + resume (`/v1/conversations`), conversation titles.
+- **Practice tests** module (`app/assessment/`): 48-question bank, adaptive/lesson/level tests, memory updates with
+  before/after mastery; Practice Tests screen.
+- Reference data: 4 new rules (verb-final, separable verbs, modal + infinitive, age), 4 new patterns (17 total,
+  49 drill items), Lektion 11–18 + Ausbildung guide, 4 new scenarios, 8 seeded students with 26 engine-generated sessions.
+- Docs 12 (integration guide) and 13 (performance and scale), ADR-005, ADR-006, Dockerfile, docker-compose.
+### Changed
+- Retrieval uses an in-memory per-tutor index (matrix + inverted BM25) with `kb_version` invalidation.
+- Memory profile is 3 aggregate queries (was ~3 per skill); prompt brief cached per learner.
+- Prompt `tutor_v2` (episodic memory). Offline provider delay configurable. Schema migrations for older local DBs.
+
 ## [0.1.0] - 2026-12-04 · Prototype
 ### Added
 - AI service (FastAPI) with tenant-scoped SQLite storage and OpenAPI contract at `/docs`.

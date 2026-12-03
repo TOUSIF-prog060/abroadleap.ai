@@ -128,6 +128,7 @@ def delete_source(tutor_id: str, source_id: str, identity: Identity = Depends(ge
     with db.tx() as conn:
         conn.execute("DELETE FROM knowledge_chunks WHERE source_id=? AND tenant_id=?", (source_id, identity.tenant_id))
         conn.execute("UPDATE knowledge_sources SET status='unpublished', chunk_count=0 WHERE id=?", (source_id,))
+    retriever.bump_version(identity.tenant_id, tutor_id)
     return {"ok": True}
 
 

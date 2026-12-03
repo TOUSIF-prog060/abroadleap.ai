@@ -64,13 +64,17 @@ class OfflineProvider(LLMProvider):
     name = "offline"
     model = "rules-and-templates-v1"
 
+    def __init__(self, delay_s: float = 0.006):
+        self.delay_s = delay_s  # small delay so the UI streams like a real model; 0 for seeding/tests
+
     async def stream(self, req: LLMRequest, stats: StreamStats) -> AsyncIterator[str]:
         text = req.fallback() if req.fallback else "I'm running in offline mode and can't answer that yet."
         stats.output_tokens = len(text.split())
         # Stream word by word so the UI behaves exactly like a real model.
         for piece in re.findall(r"\S+\s*|\s+", text):
             yield piece
-            await asyncio.sleep(0.008)
+            if self.delay_s:
+                await asyncio.sleep(self.delay_s)
 
 
 class OllamaProvider(LLMProvider):

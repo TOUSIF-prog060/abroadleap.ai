@@ -74,6 +74,7 @@ class SpeakingStart(BaseModel):
 class SpeakingTurn(BaseModel):
     text: str = Field(..., max_length=1000, description="Transcript from speech recognition")
     confidence: float | None = Field(None, ge=0, le=1, description="Recognition confidence 0-1 if available")
+    interrupted: bool = Field(False, description="True if the learner talked over the AI (barge-in)")
 
 
 class PronunciationCheck(BaseModel):

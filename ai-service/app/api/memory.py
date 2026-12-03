@@ -1,9 +1,13 @@
 """Learner Memory endpoints - the signature feature."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+import asyncio
+import json
 
-from ..memory import drills, extractor, store
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+
+from ..memory import drills, events, extractor, store
 from ..security import Identity, get_identity, require_self_or_staff, require_staff
 from .schemas import AnalyseRequest, DrillAnswer, DrillRequest
 
@@ -21,6 +25,39 @@ def class_overview(language: str = "de", student_ids: str | None = None, identit
 def profile(student_id: str, language: str = "de", identity: Identity = Depends(get_identity)):
     require_self_or_staff(identity, student_id)
     return store.profile(identity.tenant_id, student_id, language)
+
+
+@router.get(
+    "/{student_id}/stream",
+    summary="Real-time memory updates (Server-Sent Events)",
+    description="Emits `event: memory` whenever this learner's memory changes (mistake, correct use, drill, test) "
+                "from ANY channel or device, plus a heartbeat comment every 15 s. Clients refresh the views they show.",
+)
+async def stream(student_id: str, identity: Identity = Depends(get_identity)):
+    require_self_or_staff(identity, student_id)
+    tenant = identity.tenant_id
+    q = events.subscribe(tenant, student_id)
+
+    async def gen():
+        try:
+            yield "event: ready\ndata: {}\n\n"
+            while True:
+                try:
+                    ev = await asyncio.wait_for(q.get(), timeout=15)
+                    yield f"event: memory\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": heartbeat\n\n"
+        finally:
+            events.unsubscribe(tenant, student_id, q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.get("/{student_id}/journey", summary="Learning journey: past chats, speaking sessions and tests")
+def journey(student_id: str, limit: int = 20, identity: Identity = Depends(get_identity)):
+    require_self_or_staff(identity, student_id)
+    return store.journey(identity.tenant_id, student_id, min(limit, 100))
 
 
 @router.get("/{student_id}/timeline", summary="Recent mistakes across chat, speaking, drills and writing")

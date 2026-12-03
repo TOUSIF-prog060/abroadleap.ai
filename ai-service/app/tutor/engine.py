@@ -107,10 +107,10 @@ def _first_sentences(text: str, n: int = 2) -> str:
 
 def offline_reply(
     *, tutor: dict, text: str, errors: list[DetectedError], correct: list[str], corrected: str,
-    hits: list, grounded: bool, memory_profile: dict,
+    hits: list, grounded: bool, memory_profile: dict, welcome: str | None = None,
 ) -> str:
     """Deterministic tutor answer used when no LLM is available. Shows every tutor behaviour."""
-    parts: list[str] = []
+    parts: list[str] = [welcome] if welcome else []
     if errors:
         e = errors[0]
         parts.append(f'Good try! Let\'s polish it: "{corrected}"')
@@ -163,6 +163,7 @@ async def run_turn(
     if not _quota_ok(identity):
         raise HTTPException(429, "Daily tutor limit reached. It resets in 24 hours.")
     conv = get_or_create_conversation(identity, tutor, conversation_id, preview)
+    is_new_conversation = (conv.get("message_count") or 0) == 0
     language = tutor["target_language"]
     usage_ctx = {"tenant_id": identity.tenant_id, "user_id": identity.user_id, "feature": "tutor.chat"}
 
@@ -171,6 +172,10 @@ async def run_turn(
     db.execute(
         "INSERT INTO messages (id,tenant_id,conversation_id,role,content,created_at) VALUES (?,?,?,?,?,?)",
         (user_msg_id, identity.tenant_id, conv["id"], "user", text[:4000], db.now()),
+    )
+    db.execute(
+        "UPDATE conversations SET title=COALESCE(title, ?), last_message_at=?, message_count=message_count+1 "
+        "WHERE id=?", (_title(text), db.now(), conv["id"]),
     )
     if not safety.allowed:
         if safety.escalate:
@@ -187,6 +192,13 @@ async def run_turn(
     grounded = retriever.is_grounded(hits)
     mem_profile = store.profile(identity.tenant_id, identity.user_id, language)
     memory_brief = store.memory_brief_for_prompt(identity.tenant_id, identity.user_id, language)
+    welcome = None
+    if is_new_conversation and not preview:
+        past = store.recent_sessions(identity.tenant_id, identity.user_id, 1, exclude_conversation=conv["id"])
+        if past:
+            p = past[0]
+            topic = f" we worked on {p['patterns'][0]}" if p["patterns"] else f" you did '{p['title']}'"
+            welcome = f"Welcome back! Last time ({p['when']}, {p['kind']}){topic}."
 
     yield {
         "event": "meta", "conversation_id": conv["id"], "grounded": grounded,
@@ -204,14 +216,16 @@ async def run_turn(
         target_language=lang_name, explain_language=prompts.LANG_NAMES.get(tutor["explain_language"], "English"),
         level=tutor["level"], tone=tutor["tone"], teacher_instructions=tutor["teacher_instructions"] or "(none)",
         memory=memory_brief, detected=prompts.format_detected(errors), grounding_rule=rule,
-        safety_note=f"NOTE: {safety.note}" if safety.note else "",
+        safety_note=(f"NOTE: {safety.note}\n" if safety.note else "") + (
+            "This is the FIRST message of a new conversation: briefly welcome the learner back and connect to "
+            "their last session (see LEARNER MEMORY) in one short sentence.\n" if welcome else ""),
         sources=prompts.format_sources(hits if grounded else hits[:2]),
     )
     req = LLMRequest(
         messages=[{"role": "system", "content": system}, *history, {"role": "user", "content": text}],
         task="tutor_reply", temperature=0.4, max_tokens=450, usage_ctx=usage_ctx,
         fallback=lambda: offline_reply(tutor=tutor, text=text, errors=errors, correct=correct, corrected=corrected,
-                                       hits=hits, grounded=grounded, memory_profile=mem_profile),
+                                       hits=hits, grounded=grounded, memory_profile=mem_profile, welcome=welcome),
     )
     stats = StreamStats()
     pieces: list[str] = []
@@ -240,8 +254,15 @@ async def run_turn(
     }
 
 
+def _title(text: str) -> str:
+    t = re.sub(r"\s+", " ", text).strip()
+    return t if len(t) <= 60 else t[:57].rstrip() + "..."
+
+
 def _save_assistant(identity, conv_id, content, citations, retrieval, detected, provider, latency_ms) -> str:
     msg_id = db.new_id("msg")
+    db.execute("UPDATE conversations SET last_message_at=?, message_count=message_count+1 WHERE id=?",
+               (db.now(), conv_id))
     db.execute(
         "INSERT INTO messages (id,tenant_id,conversation_id,role,content,citations,retrieval,detected_errors,provider,"
         "latency_ms,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
