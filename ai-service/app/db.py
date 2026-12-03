@@ -1,0 +1,282 @@
+"""SQLite storage for the prototype.
+
+Every table carries tenant_id and every query in the repositories filters on it.
+The schema mirrors the production design (PostgreSQL + pgvector, see docs/04-data-model.md),
+so moving to Postgres is a driver swap plus a vector column, not a redesign."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+from .config import settings
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tutors (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  course_id TEXT,
+  name TEXT NOT NULL,
+  persona TEXT NOT NULL DEFAULT '',
+  target_language TEXT NOT NULL DEFAULT 'de',
+  explain_language TEXT NOT NULL DEFAULT 'en',
+  level TEXT NOT NULL DEFAULT 'A1',
+  tone TEXT NOT NULL DEFAULT 'friendly, patient, encouraging',
+  teacher_instructions TEXT NOT NULL DEFAULT '',
+  allowed_modes TEXT NOT NULL DEFAULT '["qa","grammar","vocab","practice"]',
+  allow_general_knowledge INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'draft',
+  created_by TEXT,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_tutors_tenant ON tutors(tenant_id);
+
+CREATE TABLE IF NOT EXISTS knowledge_sources (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  tutor_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  filename TEXT,
+  mime_type TEXT,
+  checksum TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'processing',
+  error TEXT,
+  chunk_count INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_sources_tutor ON knowledge_sources(tenant_id, tutor_id);
+
+CREATE TABLE IF NOT EXISTS knowledge_chunks (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  tutor_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  idx INTEGER NOT NULL,
+  heading_path TEXT,
+  page INTEGER,
+  content TEXT NOT NULL,
+  token_count INTEGER NOT NULL,
+  embedding BLOB NOT NULL,
+  embed_model TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_chunks_tutor ON knowledge_chunks(tenant_id, tutor_id);
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  tutor_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  is_preview INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_conv_student ON conversations(tenant_id, student_id);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  citations TEXT,
+  retrieval TEXT,
+  detected_errors TEXT,
+  provider TEXT,
+  latency_ms INTEGER,
+  feedback INTEGER,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_msg_conv ON messages(conversation_id, created_at);
+
+-- Learner Memory: every individual mistake (the evidence)
+CREATE TABLE IF NOT EXISTS learner_errors (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  language TEXT NOT NULL,
+  category TEXT NOT NULL,
+  original TEXT NOT NULL,
+  corrected TEXT NOT NULL,
+  span TEXT,                      -- the exact wrong words
+  fix TEXT,                       -- the replacement
+  explanation TEXT,
+  channel TEXT NOT NULL,          -- chat | speaking | drill
+  ref_id TEXT,                    -- message / speaking turn / drill id
+  detector TEXT NOT NULL,         -- rules | llm
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_err_student ON learner_errors(tenant_id, student_id, language);
+
+-- Learner Memory: per-skill state (the "Error DNA")
+CREATE TABLE IF NOT EXISTS skill_memory (
+  tenant_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  language TEXT NOT NULL,
+  category TEXT NOT NULL,
+  error_count INTEGER NOT NULL DEFAULT 0,
+  correct_count INTEGER NOT NULL DEFAULT 0,
+  mastery REAL NOT NULL DEFAULT 0.5,
+  interval_days REAL NOT NULL DEFAULT 1,
+  next_review_at REAL NOT NULL,
+  last_error_at REAL,
+  last_correct_at REAL,
+  PRIMARY KEY (tenant_id, student_id, language, category)
+);
+
+CREATE TABLE IF NOT EXISTS drills (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  language TEXT NOT NULL,
+  category TEXT NOT NULL,
+  kind TEXT NOT NULL,             -- fix_your_sentence | fill_gap | choose
+  prompt TEXT NOT NULL,
+  accept TEXT NOT NULL,           -- JSON list of accepted answers
+  hint TEXT,
+  explanation TEXT,
+  origin_error_id TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  user_answer TEXT,
+  correct INTEGER,
+  created_at REAL NOT NULL,
+  answered_at REAL
+);
+CREATE INDEX IF NOT EXISTS ix_drills_student ON drills(tenant_id, student_id, status);
+
+CREATE TABLE IF NOT EXISTS speaking_sessions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  scenario_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'live',
+  goals_state TEXT NOT NULL DEFAULT '{}',
+  step INTEGER NOT NULL DEFAULT 0,
+  report TEXT,
+  started_at REAL NOT NULL,
+  ended_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS speaking_turns (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  speaker TEXT NOT NULL,          -- learner | ai
+  text TEXT NOT NULL,
+  confidence REAL,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_turns_session ON speaking_turns(session_id, created_at);
+
+CREATE TABLE IF NOT EXISTS tutor_escalations (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  tutor_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  message_id TEXT,
+  student_id TEXT NOT NULL,
+  reason TEXT NOT NULL,           -- student_request | no_source | safety | stuck
+  question TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  teacher_reply TEXT,
+  created_at REAL NOT NULL,
+  resolved_at REAL
+);
+CREATE INDEX IF NOT EXISTS ix_esc_tutor ON tutor_escalations(tenant_id, tutor_id, status);
+
+CREATE TABLE IF NOT EXISTS usage_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT,
+  feature TEXT NOT NULL,
+  provider TEXT,
+  model TEXT,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  latency_ms INTEGER,
+  status TEXT,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_usage_tenant ON usage_events(tenant_id, created_at);
+"""
+
+_lock = threading.RLock()
+_conn: sqlite3.Connection | None = None
+
+
+def _connect() -> sqlite3.Connection:
+    global _conn
+    if _conn is None:
+        Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
+        _conn = sqlite3.connect(settings.db_path, check_same_thread=False, isolation_level=None)
+        _conn.row_factory = sqlite3.Row
+        _conn.execute("PRAGMA journal_mode=WAL")
+        _conn.execute("PRAGMA foreign_keys=ON")
+        _conn.executescript(SCHEMA)
+    return _conn
+
+
+def init_db() -> None:
+    _connect()
+
+
+def reset_connection() -> None:
+    """Used by tests to point at a fresh database."""
+    global _conn
+    with _lock:
+        if _conn is not None:
+            _conn.close()
+        _conn = None
+
+
+@contextmanager
+def tx() -> Iterator[sqlite3.Connection]:
+    conn = _connect()
+    with _lock:
+        conn.execute("BEGIN")
+        try:
+            yield conn
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+
+
+def query(sql: str, params: tuple | list = ()) -> list[dict[str, Any]]:
+    conn = _connect()
+    with _lock:
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def query_one(sql: str, params: tuple | list = ()) -> dict[str, Any] | None:
+    rows = query(sql, params)
+    return rows[0] if rows else None
+
+
+def execute(sql: str, params: tuple | list = ()) -> None:
+    conn = _connect()
+    with _lock:
+        conn.execute(sql, params)
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:16]}"
+
+
+def now() -> float:
+    return time.time()
+
+
+def dumps(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def loads(value: str | None, default: Any = None) -> Any:
+    if value in (None, ""):
+        return default
+    return json.loads(value)

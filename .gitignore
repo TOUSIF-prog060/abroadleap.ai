@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+ai-service/data/*.db*
+ai-service/.env
+.DS_Store

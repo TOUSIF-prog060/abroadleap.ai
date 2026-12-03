@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LeapTutor AI - Demo</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">L</div>
+      <div>
+        <div class="brand-name">LeapTutor <span class="ai">AI</span></div>
+        <div class="brand-sub">AI layer of AbroadLeap One / LeapOS</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="providerBadge" class="badge">checking AI...</span>
+      <label class="who">
+        <span>Viewing as</span>
+        <select id="identity">
+          <option value="student|stu_aarav|Aarav">Student · Aarav (2 weeks of history)</option>
+          <option value="student|stu_priya|Priya">Student · Priya (new learner)</option>
+          <option value="teacher|tch_anna|Frau Anna">Teacher · Anna</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="sidenav" id="nav">
+      <button data-view="chat" class="active"><span>💬</span> AI Tutor</button>
+      <button data-view="speaking"><span>🎙️</span> Speaking Room</button>
+      <button data-view="memory"><span>🧬</span> Learner Memory</button>
+      <div class="nav-sep staff-only">Teacher</div>
+      <button data-view="studio" class="staff-only"><span>🛠️</span> Tutor Studio</button>
+      <button data-view="insights" class="staff-only"><span>📊</span> Class Insights</button>
+      <div class="nav-foot">
+        <a href="/docs" target="_blank">API docs (OpenAPI) ↗</a>
+      </div>
+    </nav>
+
+    <main>
+      <!-- ============ AI TUTOR CHAT ============ -->
+      <section id="view-chat" class="view active">
+        <div class="chat-layout">
+          <div class="card chat-card">
+            <div class="card-head">
+              <div>
+                <h2 id="tutorName">AI Tutor</h2>
+                <div class="muted" id="tutorMeta"></div>
+              </div>
+              <div class="head-actions">
+                <button class="ghost" id="newChat">New chat</button>
+                <button class="ghost" id="askTeacher" disabled>🙋 Ask my teacher</button>
+              </div>
+            </div>
+            <div class="messages" id="messages">
+              <div class="empty-chat">
+                <h3>Practise German with your course tutor</h3>
+                <p>Ask about any lesson, or write sentences in German. Every mistake is remembered and turned into personal practice.</p>
+                <div class="suggestions" id="suggestions"></div>
+              </div>
+            </div>
+            <form class="composer" id="composer">
+              <input id="msgInput" autocomplete="off" placeholder="Write in German or ask a question..." />
+              <button type="submit" class="primary" id="sendBtn">Send</button>
+            </form>
+          </div>
+
+          <aside class="side">
+            <div class="card">
+              <h3>🧬 What your tutor remembers</h3>
+              <div id="memoryMini" class="muted">Loading...</div>
+              <button class="link" data-goto="memory">Open Learner Memory →</button>
+            </div>
+            <div class="card">
+              <h3>📚 Course material used</h3>
+              <div id="sourcesPanel" class="muted small">Sources the tutor reads for each answer appear here.</div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============ SPEAKING ROOM ============ -->
+      <section id="view-speaking" class="view">
+        <div id="scenarioPicker">
+          <div class="section-head">
+            <h2>Speaking Room</h2>
+            <p class="muted">Real-life roleplays in German. Speak, the AI answers out loud, and your mistakes feed your Learner Memory.</p>
+          </div>
+          <div class="scenario-grid" id="scenarioGrid"></div>
+          <p class="muted small" id="speechSupport"></p>
+        </div>
+
+        <div id="sessionView" class="hidden">
+          <div class="session-layout">
+            <div class="card session-card">
+              <div class="card-head">
+                <div>
+                  <h2 id="sessTitle"></h2>
+                  <div class="muted" id="sessPersona"></div>
+                </div>
+                <button class="ghost" id="endSession">End & get report</button>
+              </div>
+              <div class="turns" id="turns"></div>
+              <div class="mic-area">
+                <button id="micBtn" class="mic" title="Tap and speak">🎙️</button>
+                <div>
+                  <div id="micStatus" class="mic-status">Tap the mic and speak German</div>
+                  <div id="interim" class="interim"></div>
+                </div>
+              </div>
+              <form class="composer" id="speakTypeForm">
+                <input id="speakInput" autocomplete="off" placeholder="...or type your answer (no microphone? works too)" />
+                <button class="primary" type="submit">Say</button>
+              </form>
+            </div>
+            <aside class="side">
+              <div class="card">
+                <h3>🎯 Scene goals</h3>
+                <ul id="goalList" class="goals"></ul>
+              </div>
+              <div class="card">
+                <h3>💡 Useful phrases</h3>
+                <ul id="tipList" class="tips"></ul>
+              </div>
+              <div class="card">
+                <h3>🔊 Voice</h3>
+                <label class="small">Speed <input type="range" id="rate" min="0.6" max="1.2" step="0.05" value="0.9" /></label>
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        <div id="reportView" class="hidden">
+          <div class="card report">
+            <div class="card-head">
+              <h2>Your speaking report</h2>
+              <button class="ghost" id="backToScenarios">Back to scenarios</button>
+            </div>
+            <div id="reportBody"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ LEARNER MEMORY ============ -->
+      <section id="view-memory" class="view">
+        <div class="section-head">
+          <h2>Learner Memory <span class="pill violet">Signature feature</span></h2>
+          <p class="muted">One memory across chat, speaking, drills and homework. The tutor uses it in every reply.</p>
+        </div>
+        <div class="memory-student-picker staff-only">
+          <label>Student: <select id="memStudent">
+            <option value="stu_aarav">Aarav</option><option value="stu_priya">Priya</option>
+            <option value="stu_rohan">Rohan</option><option value="stu_meera">Meera</option>
+          </select></label>
+        </div>
+        <div class="headline card" id="memHeadline"></div>
+        <div class="memory-layout">
+          <div class="card">
+            <div class="card-head"><h3>🧬 Error DNA</h3><span class="muted small">mastery per pattern</span></div>
+            <div id="dna"></div>
+          </div>
+          <div class="side">
+            <div class="card drills-card">
+              <div class="card-head"><h3>⚡ My 2-minute practice</h3></div>
+              <p class="muted small">Built from <b>your own</b> past sentences and your weakest patterns.</p>
+              <button class="primary" id="startDrills">Start practice</button>
+              <div id="drillArea"></div>
+            </div>
+            <div class="card">
+              <h3>🕑 Recent mistakes</h3>
+              <div id="timeline" class="timeline"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ TUTOR STUDIO (teacher) ============ -->
+      <section id="view-studio" class="view">
+        <div class="section-head">
+          <h2>Tutor Studio</h2>
+          <p class="muted">Configure the AI tutor, give it your material, test what it reads, answer escalations.</p>
+        </div>
+        <div class="studio-grid">
+          <form class="card" id="tutorForm">
+            <h3>Tutor settings</h3>
+            <label>Name <input name="name" /></label>
+            <div class="row">
+              <label>Level <select name="level"><option>A1</option><option>A2</option><option>B1</option><option>B2</option></select></label>
+              <label>Explain in <select name="explain_language"><option value="en">English</option><option value="de">German</option></select></label>
+            </div>
+            <label>Persona <textarea name="persona" rows="2"></textarea></label>
+            <label>Tone <input name="tone" /></label>
+            <label>Teacher instructions <textarea name="teacher_instructions" rows="4"></textarea></label>
+            <label class="check"><input type="checkbox" name="allow_general_knowledge" /> Allow general knowledge (clearly labelled) when the course notes don't cover a question</label>
+            <button class="primary" type="submit">Save settings</button>
+            <span class="small muted" id="saveMsg"></span>
+          </form>
+
+          <div class="card">
+            <h3>Knowledge library</h3>
+            <div id="sourceList"></div>
+            <form id="uploadForm" class="upload">
+              <input type="file" id="fileInput" accept=".md,.txt,.pdf,.docx" />
+              <button class="ghost" type="submit">Upload</button>
+            </form>
+            <p class="small muted">.md .txt .pdf .docx: parsed, chunked by headings, embedded and searchable in seconds.</p>
+            <h3 style="margin-top:18px">Retrieval tester</h3>
+            <form id="searchForm" class="composer slim">
+              <input id="searchInput" placeholder="e.g. When do I use sein in the Perfekt?" />
+              <button class="ghost">Test</button>
+            </form>
+            <div id="searchResults" class="small"></div>
+          </div>
+
+          <div class="card">
+            <h3>🙋 Questions for you <span class="pill" id="escCount">0</span></h3>
+            <div id="escList" class="muted small">No open questions.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ CLASS INSIGHTS (teacher) ============ -->
+      <section id="view-insights" class="view">
+        <div class="section-head">
+          <h2>Class Insights</h2>
+          <p class="muted">What the whole class struggles with, computed from Learner Memory. Plan your next lesson with it.</p>
+        </div>
+        <div class="memory-layout">
+          <div class="card"><h3>Patterns across the class</h3><div id="patterns"></div></div>
+          <div class="side">
+            <div class="card"><h3>Students needing attention</h3><div id="studentsAtt"></div></div>
+            <div class="card"><h3>AI usage (30 days)</h3><div id="usage" class="small"></div></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>
