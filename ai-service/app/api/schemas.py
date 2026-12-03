@@ -1,0 +1,82 @@
+"""Request/response bodies. FastAPI turns these into the OpenAPI spec at /docs and /openapi.json,
+which is the integration contract for the backend and frontend teams."""
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class TutorCreate(BaseModel):
+    name: str = Field(..., examples=["Frau Schmidt - German A2"])
+    course_id: str | None = Field(None, description="Course id in the main LMS (optional)")
+    persona: str = ""
+    target_language: str = "de"
+    explain_language: str = "en"
+    level: str = Field("A1", examples=["A1", "A2", "B1"])
+    tone: str = "friendly, patient, encouraging"
+    teacher_instructions: str = ""
+    allowed_modes: list[str] = ["qa", "grammar", "vocab", "practice"]
+    allow_general_knowledge: bool = True
+
+
+class TutorUpdate(BaseModel):
+    name: str | None = None
+    course_id: str | None = None
+    persona: str | None = None
+    level: str | None = None
+    tone: str | None = None
+    explain_language: str | None = None
+    teacher_instructions: str | None = None
+    allowed_modes: list[str] | None = None
+    allow_general_knowledge: bool | None = None
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., max_length=4000, examples=["Gestern ich habe nach Berlin gefahren."])
+    conversation_id: str | None = None
+    preview: bool = Field(False, description="Teacher test chat: not saved to learner memory")
+
+
+class FeedbackRequest(BaseModel):
+    value: Literal[-1, 1]
+
+
+class AskTeacherRequest(BaseModel):
+    conversation_id: str
+    question: str | None = None
+
+
+class ResolveEscalation(BaseModel):
+    reply: str
+
+
+class AnalyseRequest(BaseModel):
+    text: str = Field(..., max_length=6000, description="Any learner text, e.g. a homework submission from the LMS")
+    language: str = "de"
+    channel: Literal["chat", "speaking", "drill", "writing", "test"] = "writing"
+    ref_id: str | None = Field(None, description="Id of the item in the main platform (submission id etc.)")
+
+
+class DrillRequest(BaseModel):
+    count: int = Field(5, ge=1, le=10)
+    language: str = "de"
+
+
+class DrillAnswer(BaseModel):
+    answer: str
+
+
+class SpeakingStart(BaseModel):
+    scenario_id: str = Field(..., examples=["baeckerei"])
+
+
+class SpeakingTurn(BaseModel):
+    text: str = Field(..., max_length=1000, description="Transcript from speech recognition")
+    confidence: float | None = Field(None, ge=0, le=1, description="Recognition confidence 0-1 if available")
+
+
+class PronunciationCheck(BaseModel):
+    target: str
+    heard: str
+    confidence: float | None = Field(None, ge=0, le=1)
