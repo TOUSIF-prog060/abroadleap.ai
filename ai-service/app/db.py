@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS tutors (
   allowed_modes TEXT NOT NULL DEFAULT '["qa","grammar","vocab","practice"]',
   allow_general_knowledge INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'draft',
+  kb_version INTEGER NOT NULL DEFAULT 0,   -- bumped on every knowledge change (cache invalidation)
   created_by TEXT,
   created_at REAL NOT NULL,
   updated_at REAL NOT NULL
@@ -74,6 +75,9 @@ CREATE TABLE IF NOT EXISTS conversations (
   tutor_id TEXT NOT NULL,
   student_id TEXT NOT NULL,
   is_preview INTEGER NOT NULL DEFAULT 0,
+  title TEXT,
+  last_message_at REAL,
+  message_count INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_conv_student ON conversations(tenant_id, student_id);
@@ -111,7 +115,8 @@ CREATE TABLE IF NOT EXISTS learner_errors (
   detector TEXT NOT NULL,         -- rules | llm
   created_at REAL NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_err_student ON learner_errors(tenant_id, student_id, language);
+CREATE INDEX IF NOT EXISTS ix_err_student ON learner_errors(tenant_id, student_id, language, created_at);
+CREATE INDEX IF NOT EXISTS ix_err_ref ON learner_errors(ref_id);
 
 -- Learner Memory: per-skill state (the "Error DNA")
 CREATE TABLE IF NOT EXISTS skill_memory (
@@ -162,6 +167,8 @@ CREATE TABLE IF NOT EXISTS speaking_sessions (
   ended_at REAL
 );
 
+CREATE INDEX IF NOT EXISTS ix_speak_student ON speaking_sessions(tenant_id, student_id, started_at);
+
 CREATE TABLE IF NOT EXISTS speaking_turns (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
@@ -188,6 +195,22 @@ CREATE TABLE IF NOT EXISTS tutor_escalations (
   resolved_at REAL
 );
 CREATE INDEX IF NOT EXISTS ix_esc_tutor ON tutor_escalations(tenant_id, tutor_id, status);
+
+CREATE TABLE IF NOT EXISTS assessment_attempts (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  student_id TEXT NOT NULL,
+  kind TEXT NOT NULL,             -- adaptive | lesson | level
+  title TEXT NOT NULL,
+  question_ids TEXT NOT NULL,     -- JSON list
+  answers TEXT,                   -- JSON {question_id: answer}
+  score INTEGER,
+  max_score INTEGER,
+  result TEXT,                    -- JSON per-question + per-category breakdown
+  started_at REAL NOT NULL,
+  submitted_at REAL
+);
+CREATE INDEX IF NOT EXISTS ix_attempts_student ON assessment_attempts(tenant_id, student_id, started_at);
 
 CREATE TABLE IF NOT EXISTS usage_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -218,7 +241,25 @@ def _connect() -> sqlite3.Connection:
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.execute("PRAGMA foreign_keys=ON")
         _conn.executescript(SCHEMA)
+        _migrate(_conn)
     return _conn
+
+
+# Columns added after v0.1.0. SQLite's CREATE TABLE IF NOT EXISTS never alters an existing table,
+# so older local databases get the new columns here (production uses proper migrations, e.g. Alembic).
+_ADDED_COLUMNS = {
+    "tutors": [("kb_version", "INTEGER NOT NULL DEFAULT 0")],
+    "learner_errors": [("span", "TEXT"), ("fix", "TEXT")],
+    "conversations": [("title", "TEXT"), ("last_message_at", "REAL"), ("message_count", "INTEGER NOT NULL DEFAULT 0")],
+}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, cols in _ADDED_COLUMNS.items():
+        existing = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for name, ddl in cols:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
 
 def init_db() -> None:

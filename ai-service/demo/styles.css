@@ -198,3 +198,74 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
 
 .ex-inline s { color: var(--red); }
 .ex-inline b { color: var(--mint); }
+
+/* ---------- voice orb stage ---------- */
+.voice-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; }
+.voice-stage { display: flex; flex-direction: column; align-items: center; min-height: calc(100vh - 110px);
+  background: radial-gradient(120% 90% at 50% 40%, #ffffff 0%, #f3f5ff 60%, #eef0fb 100%); }
+.stage-head { width: 100%; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.stage-actions { display: flex; gap: 8px; align-items: center; }
+.lat-chip { font-size: 12px; padding: 5px 10px; border-radius: 99px; background: #eef1ff; color: var(--navy); font-variant-numeric: tabular-nums; }
+.lat-chip.good { background: #e3f7f2; color: #0b8a72; } .lat-chip.ok { background: #fff4e0; color: #9a6000; } .lat-chip.slow { background: #ffecec; color: var(--red); }
+.goal-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 10px 0 0; }
+.goal-chip { font-size: 12.5px; padding: 5px 11px; border-radius: 99px; background: white; border: 1px solid var(--line); color: var(--muted); transition: all .3s; }
+.goal-chip.done { background: #e3f7f2; border-color: #9fe3d2; color: #0b8a72; font-weight: 600; }
+.orb-wrap { position: relative; width: min(52vh, 420px); aspect-ratio: 1; margin: 6px auto 0; }
+#orb { width: 100%; height: 100%; cursor: pointer; display: block; }
+.fix-pop { position: absolute; left: 50%; top: 4%; transform: translateX(-50%); background: white; border: 1px solid #ffd5d6; border-radius: 99px;
+  padding: 6px 14px; font-size: 14px; box-shadow: 0 6px 20px rgba(20,45,82,.12); animation: pop .3s ease; white-space: nowrap; }
+@keyframes pop { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.stage-status { font-size: 17px; font-weight: 600; color: var(--navy); min-height: 24px; margin-top: 4px; }
+.stage-status[data-state="speaking"] { color: var(--violet); }
+.stage-status[data-state="thinking"] { color: var(--violet); opacity: .8; }
+.caption { max-width: 640px; text-align: center; font-size: 18px; line-height: 1.45; color: var(--midnight); min-height: 54px; margin: 8px 0 10px; }
+.caption .you { color: var(--blue); font-weight: 600; } .caption .ai { color: var(--violet); font-weight: 600; }
+.stage-controls { display: flex; gap: 16px; align-items: center; margin: 6px 0 10px; }
+.round { width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--line); background: white; font-size: 20px; cursor: pointer; box-shadow: 0 2px 8px rgba(20,45,82,.06); }
+.round.big { width: 64px; height: 64px; font-size: 22px; background: var(--navy); color: white; border: 0; }
+.round.off { background: #ffecec; border-color: #ffd5d6; }
+.voice-stage .composer { width: min(560px, 100%); }
+.center { text-align: center; }
+.transcript-card .turns { max-height: 46vh; }
+.turn.cut::after { content: " ✂"; opacity: .6; }
+.turn-fix .saved { color: var(--violet); font-size: 11px; margin-top: 3px; }
+.check-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; color: var(--midnight); }
+@media (max-width: 1100px) { .voice-layout { grid-template-columns: 1fr; } }
+
+/* ---------- past conversations, live memory ---------- */
+.conv-list { display: flex; flex-direction: column; gap: 4px; max-height: 230px; overflow-y: auto; }
+.conv-item { text-align: left; border: 1px solid transparent; background: none; border-radius: 9px; padding: 7px 8px; cursor: pointer; font-size: 12.5px; color: var(--midnight); }
+.conv-item:hover { background: var(--cloud); }
+.conv-item.active { border-color: var(--blue); background: #f6f8ff; }
+.conv-item .m { color: var(--muted); font-size: 11.5px; }
+.live-dot { font-size: 11px; color: var(--muted); }
+.live-dot.on { color: var(--mint); font-weight: 700; }
+.live-feed { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+.live-item { border-left: 3px solid var(--violet); padding: 4px 8px; background: #faf8ff; border-radius: 6px; color: var(--midnight); animation: pop .35s ease; }
+.live-item.up { border-color: var(--mint); background: #f2fbf8; }
+.live-item .d { font-weight: 700; }
+.journey .j { display: flex; gap: 8px; padding: 7px 0; border-bottom: 1px dashed var(--line); }
+.journey .j .ic { font-size: 16px; }
+.journey .j .t { font-weight: 600; color: var(--midnight); }
+.skill.flash { animation: flash 1.6s ease; }
+@keyframes flash { 0% { background: #f0ebff; } 100% { background: transparent; } }
+
+/* ---------- practice tests ---------- */
+.test-hero { background: linear-gradient(120deg, #1c3563, #3f3a8c); color: white; display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
+.test-hero p { margin: 4px 0 0; opacity: .85; font-size: 13.5px; }
+.test-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.test-card { cursor: pointer; transition: transform .15s; }
+.test-card:hover { transform: translateY(-2px); }
+.test-card .n { color: var(--muted); font-size: 12px; }
+.q-card { margin-bottom: 12px; }
+.q-card .qh { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.q-card .qp { font-weight: 600; font-size: 15px; margin-bottom: 10px; }
+.opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.opt { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; background: white; font-size: 14px; }
+.opt.sel { border-color: var(--blue); background: #eef1ff; color: var(--blue); font-weight: 600; }
+.q-card input { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.q-card.ok { border-color: #9fe3d2; } .q-card.bad { border-color: #ffd5d6; }
+.res-line { font-size: 13px; margin-top: 8px; }
+.score-big { font-size: 40px; font-weight: 800; color: var(--navy); }
+.mem-change { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 13.5px; }
+.mem-change .delta.up { color: var(--mint); font-weight: 700; } .mem-change .delta.down { color: var(--red); font-weight: 700; }

@@ -1,13 +1,20 @@
 """Hybrid retrieval: dense vectors + BM25 keywords, fused with Reciprocal Rank Fusion.
 
+Performance: each tutor's knowledge is loaded ONCE into an in-memory index
+  * embeddings as one contiguous float32 matrix -> similarity for all chunks is one matrix-vector product
+  * BM25 as an inverted index (term -> postings) -> scoring touches only the query's terms
+The index is keyed by (tenant, tutor, kb_version, embed_model). `tutors.kb_version` is bumped on every
+upload/removal/reindex, so every worker process notices changes with one primary-key lookup per query.
+
 Permission rule: only chunks of `ready` sources attached to this tutor, inside this tenant.
 (In production the same filter runs inside PostgreSQL with RLS + pgvector.)"""
 from __future__ import annotations
 
 import math
 import re
+import threading
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -19,6 +26,7 @@ STOPWORDS = set(
     """der die das und ist ich du er sie es wir ihr ein eine einen dem den des zu mit von im in am an auf
     nicht was wie wo the a an and is are to of in on for it what how do does i you my me can with this that""".split()
 )
+K1, B = 1.4, 0.75
 
 
 @dataclass
@@ -47,65 +55,119 @@ def _tokens(text: str) -> list[str]:
     return [t for t in re.findall(r"[a-z0-9]+", normalise_text(text)) if t not in STOPWORDS and len(t) > 1]
 
 
-def _bm25(query: str, docs: list[str], k1: float = 1.4, b: float = 0.75) -> np.ndarray:
-    q = _tokens(query)
-    tokenised = [_tokens(d) for d in docs]
-    n = len(docs)
-    if not q or n == 0:
-        return np.zeros(n)
-    avgdl = sum(len(t) for t in tokenised) / n or 1
-    df = Counter(term for toks in tokenised for term in set(toks))
-    scores = np.zeros(n)
-    for i, toks in enumerate(tokenised):
-        tf = Counter(toks)
-        dl = len(toks) or 1
-        for term in q:
-            if term not in tf:
-                continue
-            idf = math.log(1 + (n - df[term] + 0.5) / (df[term] + 0.5))
-            scores[i] += idf * tf[term] * (k1 + 1) / (tf[term] + k1 * (1 - b + b * dl / avgdl))
-    return scores
+@dataclass
+class TutorIndex:
+    key: tuple
+    rows: list[dict]
+    matrix: np.ndarray                      # (n, d) float32, rows L2-normalised; zero rows = other model
+    postings: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)  # term -> (doc idx, tf)
+    doc_len: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    avgdl: float = 1.0
+
+    @property
+    def size(self) -> int:
+        return len(self.rows)
 
 
-async def search(tenant_id: str, tutor_id: str, query: str, top_k: int | None = None) -> list[Hit]:
-    top_k = top_k or settings.retrieval_top_k
+_lock = threading.Lock()
+_indexes: dict[tuple[str, str], TutorIndex] = {}
+
+
+def _kb_version(tenant_id: str, tutor_id: str) -> int:
+    row = db.query_one("SELECT kb_version FROM tutors WHERE id=? AND tenant_id=?", (tutor_id, tenant_id))
+    return row["kb_version"] if row else -1
+
+
+def bump_version(tenant_id: str, tutor_id: str) -> None:
+    """Call after any change to a tutor's knowledge (ingest, delete, reindex)."""
+    db.execute("UPDATE tutors SET kb_version = kb_version + 1 WHERE id=? AND tenant_id=?", (tutor_id, tenant_id))
+    with _lock:
+        _indexes.pop((tenant_id, tutor_id), None)
+
+
+def _build(tenant_id: str, tutor_id: str, key: tuple, model_id: str) -> TutorIndex:
     rows = db.query(
         """SELECT c.id, c.source_id, s.title AS source_title, c.heading_path, c.page, c.content,
                   c.embedding, c.embed_model
            FROM knowledge_chunks c
            JOIN knowledge_sources s ON s.id = c.source_id AND s.tenant_id = c.tenant_id
-           WHERE c.tenant_id = ? AND c.tutor_id = ? AND s.status = 'ready'""",
+           WHERE c.tenant_id = ? AND c.tutor_id = ? AND s.status = 'ready' ORDER BY c.source_id, c.idx""",
         (tenant_id, tutor_id),
     )
-    if not rows or not query.strip():
-        return []
-
-    embedder = get_embedder()
-    qvec = (await embedder.embed([query]))[0]
-    cos = np.full(len(rows), -1.0)
+    vecs = [from_blob(r.pop("embedding")) for r in rows]
+    dim = max((v.shape[0] for v, r in zip(vecs, rows) if r["embed_model"] == model_id), default=0)
+    matrix = np.zeros((len(rows), dim), dtype=np.float32)
+    for i, (v, r) in enumerate(zip(vecs, rows)):
+        if r["embed_model"] == model_id and v.shape[0] == dim:
+            matrix[i] = v
+    # inverted index for BM25
+    term_docs: dict[str, list[tuple[int, int]]] = {}
+    lengths = np.zeros(len(rows), dtype=np.float32)
     for i, r in enumerate(rows):
-        if r["embed_model"] == embedder.model_id:
-            v = from_blob(r["embedding"])
-            if v.shape == qvec.shape:
-                cos[i] = float(np.dot(v, qvec))
-    bm = _bm25(query, [f"{r['heading_path']} {r['content']}" for r in rows])
+        toks = _tokens(f"{r['heading_path']} {r['content']}")
+        lengths[i] = len(toks) or 1
+        for term, tf in Counter(toks).items():
+            term_docs.setdefault(term, []).append((i, tf))
+    postings = {t: (np.array([d for d, _ in v], dtype=np.int32), np.array([tf for _, tf in v], dtype=np.float32))
+                for t, v in term_docs.items()}
+    return TutorIndex(key, rows, matrix, postings, lengths, float(lengths.mean()) if len(rows) else 1.0)
 
-    # Reciprocal Rank Fusion
-    rrf = np.zeros(len(rows))
-    for ranking in (np.argsort(-cos), np.argsort(-bm)):
-        for rank, idx in enumerate(ranking[:40]):
-            rrf[idx] += 1.0 / (60 + rank + 1)
-    order = np.argsort(-rrf)[:top_k]
 
-    hits = []
-    for idx in order:
-        r = rows[idx]
-        if cos[idx] < 0 and bm[idx] <= 0:
+def get_index(tenant_id: str, tutor_id: str) -> TutorIndex:
+    model_id = get_embedder().model_id
+    key = (tenant_id, tutor_id, _kb_version(tenant_id, tutor_id), model_id)
+    with _lock:
+        idx = _indexes.get((tenant_id, tutor_id))
+        if idx and idx.key == key:
+            return idx
+    idx = _build(tenant_id, tutor_id, key, model_id)
+    with _lock:
+        _indexes[(tenant_id, tutor_id)] = idx
+    return idx
+
+
+def _bm25(idx: TutorIndex, query: str) -> np.ndarray:
+    scores = np.zeros(idx.size, dtype=np.float32)
+    n = idx.size
+    for term in set(_tokens(query)):
+        post = idx.postings.get(term)
+        if post is None:
             continue
+        docs, tf = post
+        idf = math.log(1 + (n - len(docs) + 0.5) / (len(docs) + 0.5))
+        dl = idx.doc_len[docs]
+        scores[docs] += idf * tf * (K1 + 1) / (tf + K1 * (1 - B + B * dl / idx.avgdl))
+    return scores
+
+
+async def search(tenant_id: str, tutor_id: str, query: str, top_k: int | None = None) -> list[Hit]:
+    top_k = top_k or settings.retrieval_top_k
+    if not query.strip():
+        return []
+    idx = get_index(tenant_id, tutor_id)
+    if idx.size == 0:
+        return []
+    if idx.matrix.shape[1]:
+        qvec = (await get_embedder().embed([query]))[0].astype(np.float32)
+        cos = idx.matrix @ qvec if qvec.shape[0] == idx.matrix.shape[1] else np.full(idx.size, -1.0)
+        cos = np.where(np.any(idx.matrix != 0, axis=1), cos, -1.0)
+    else:
+        cos = np.full(idx.size, -1.0)
+    bm = _bm25(idx, query)
+
+    rrf = np.zeros(idx.size)
+    for ranking in (np.argsort(-cos), np.argsort(-bm)):
+        for rank, i in enumerate(ranking[:40]):
+            rrf[i] += 1.0 / (60 + rank + 1)
+    hits = []
+    for i in np.argsort(-rrf)[:top_k]:
+        if cos[i] < 0 and bm[i] <= 0:
+            continue
+        r = idx.rows[i]
         hits.append(Hit(r["id"], r["source_id"], r["source_title"], r["heading_path"], r["page"], r["content"],
-                        float(cos[idx]), float(bm[idx]), float(rrf[idx])))
-    for i, h in enumerate(hits, start=1):
-        h.ref = f"S{i}"
+                        float(cos[i]), float(bm[i]), float(rrf[i])))
+    for n, h in enumerate(hits, start=1):
+        h.ref = f"S{n}"
     return hits
 
 

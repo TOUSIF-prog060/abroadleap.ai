@@ -32,6 +32,7 @@
     <nav class="sidenav" id="nav">
       <button data-view="chat" class="active"><span>💬</span> AI Tutor</button>
       <button data-view="speaking"><span>🎙️</span> Speaking Room</button>
+      <button data-view="tests"><span>📝</span> Practice Tests</button>
       <button data-view="memory"><span>🧬</span> Learner Memory</button>
       <div class="nav-sep staff-only">Teacher</div>
       <button data-view="studio" class="staff-only"><span>🛠️</span> Tutor Studio</button>
@@ -76,6 +77,10 @@
               <button class="link" data-goto="memory">Open Learner Memory →</button>
             </div>
             <div class="card">
+              <h3>🕑 Past conversations</h3>
+              <div id="convList" class="conv-list muted small">Loading…</div>
+            </div>
+            <div class="card">
               <h3>📚 Course material used</h3>
               <div id="sourcesPanel" class="muted small">Sources the tutor reads for each answer appear here.</div>
             </div>
@@ -95,40 +100,49 @@
         </div>
 
         <div id="sessionView" class="hidden">
-          <div class="session-layout">
-            <div class="card session-card">
-              <div class="card-head">
+          <div class="voice-layout">
+            <div class="card voice-stage">
+              <div class="stage-head">
                 <div>
                   <h2 id="sessTitle"></h2>
                   <div class="muted" id="sessPersona"></div>
                 </div>
-                <button class="ghost" id="endSession">End & get report</button>
-              </div>
-              <div class="turns" id="turns"></div>
-              <div class="mic-area">
-                <button id="micBtn" class="mic" title="Tap and speak">🎙️</button>
-                <div>
-                  <div id="micStatus" class="mic-status">Tap the mic and speak German</div>
-                  <div id="interim" class="interim"></div>
+                <div class="stage-actions">
+                  <span class="lat-chip" id="latency" title="Time from the end of your sentence to the AI's first spoken word">⚡ –</span>
+                  <button class="ghost" id="endSession">End & get report</button>
                 </div>
               </div>
-              <form class="composer" id="speakTypeForm">
-                <input id="speakInput" autocomplete="off" placeholder="...or type your answer (no microphone? works too)" />
-                <button class="primary" type="submit">Say</button>
+              <div class="goal-chips" id="goalChips"></div>
+              <div class="orb-wrap">
+                <canvas id="orb" width="520" height="520" title="Tap to pause, resume or interrupt"></canvas>
+                <div class="fix-pop hidden" id="fixPop"></div>
+              </div>
+              <div class="stage-status" id="stageStatus">Starting…</div>
+              <div class="caption" id="caption">&nbsp;</div>
+              <div class="stage-controls">
+                <button class="round" id="muteBtn" title="Mute microphone">🎙️</button>
+                <button class="round big" id="orbToggle" title="Pause / resume">⏸</button>
+                <button class="round" id="typeToggle" title="Type instead">⌨️</button>
+              </div>
+              <form class="composer hidden" id="speakTypeForm">
+                <input id="speakInput" autocomplete="off" placeholder="Type your answer in German…" />
+                <button class="primary" type="submit">Send</button>
               </form>
+              <p class="small muted center" id="voiceHint">Hands-free: just talk, and pause when you're done. Talk over the AI or tap the orb to interrupt. 🎧 Headphones work best.</p>
             </div>
             <aside class="side">
-              <div class="card">
-                <h3>🎯 Scene goals</h3>
-                <ul id="goalList" class="goals"></ul>
+              <div class="card transcript-card">
+                <h3>📝 Conversation</h3>
+                <div class="turns" id="turns"></div>
               </div>
               <div class="card">
                 <h3>💡 Useful phrases</h3>
                 <ul id="tipList" class="tips"></ul>
               </div>
               <div class="card">
-                <h3>🔊 Voice</h3>
-                <label class="small">Speed <input type="range" id="rate" min="0.6" max="1.2" step="0.05" value="0.9" /></label>
+                <h3>🔊 Voice settings</h3>
+                <label class="small">AI speaking speed <input type="range" id="rate" min="0.6" max="1.2" step="0.05" value="0.9" /></label>
+                <label class="small check-row"><input type="checkbox" id="bargeIn" checked /> Interrupt the AI by talking</label>
               </div>
             </aside>
           </div>
@@ -143,6 +157,17 @@
             <div id="reportBody"></div>
           </div>
         </div>
+      </section>
+
+      <!-- ============ PRACTICE TESTS ============ -->
+      <section id="view-tests" class="view">
+        <div class="section-head">
+          <h2>Practice Tests</h2>
+          <p class="muted">Graded instantly. Every answer updates your Learner Memory, so the next adaptive test targets what you still need.</p>
+        </div>
+        <div id="testCatalogue"></div>
+        <div id="testRunner" class="hidden"></div>
+        <div id="testResult" class="hidden"></div>
       </section>
 
       <!-- ============ LEARNER MEMORY ============ -->
@@ -169,6 +194,14 @@
               <p class="muted small">Built from <b>your own</b> past sentences and your weakest patterns.</p>
               <button class="primary" id="startDrills">Start practice</button>
               <div id="drillArea"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>⚡ Live activity</h3><span class="live-dot" id="liveDot" title="Real-time connection">● live</span></div>
+              <div id="liveFeed" class="live-feed small muted">Waiting for activity… Chat, speak or practise in another tab and watch this update instantly.</div>
+            </div>
+            <div class="card">
+              <h3>🗺️ Learning journey</h3>
+              <div id="journey" class="journey small"></div>
             </div>
             <div class="card">
               <h3>🕑 Recent mistakes</h3>
@@ -240,6 +273,7 @@
     </main>
   </div>
   <div id="toast" class="toast hidden"></div>
+  <script src="voice.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

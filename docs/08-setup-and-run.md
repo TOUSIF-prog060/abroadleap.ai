@@ -43,16 +43,17 @@ Works with OpenAI, Groq, OpenRouter, Together, or a local LM Studio / vLLM serve
 ## 4. Demo accounts (seeded)
 | Identity | Role | Notes |
 |---|---|---|
-| `stu_aarav` | student | 2 weeks of history: shows a rich Learner Memory |
+| `stu_aarav` | student | A2, 2 weeks: 3 chats, 3 speaking sessions, 2 tests: richest Learner Memory |
 | `stu_priya` | student | brand new: use for the live "watch memory build" moment |
-| `stu_rohan`, `stu_meera` | student | small history, for Class Insights |
+| `stu_rohan` | student | B1, Ausbildung interview prep; has an open question for the teacher |
+| `stu_meera`, `stu_sneha`, `stu_karan`, `stu_fatima`, `stu_arjun` | student | smaller histories (WG, restaurant, train, Bürgeramt) for Class Insights |
 | `tch_anna` | teacher | Tutor Studio, escalations, class insights |
 Tenant `germanleap`, tutor `tut_demo_german`. Reset all demo data: stop the server, delete `ai-service/data/leaptutor.db`.
 
 ## 5. Tests
 ```bash
 cd ai-service
-python -m pytest -q          # 35 tests: rules golden set, tenant isolation, permissions, grounding, memory, speaking, safety
+python -m pytest -q          # 59 tests: rules golden set, tenant isolation, permissions, grounding, memory, real-time events, speaking stream, tests, caches
 ```
 
 ## 6. Configuration reference
@@ -63,6 +64,8 @@ See `ai-service/.env.example`. Main settings: `LLM_PROVIDER`, `OLLAMA_MODEL`, `E
 | Symptom | Fix |
 |---|---|
 | Badge says Offline although Ollama runs | `ollama list` must show the exact `OLLAMA_MODEL`; then refresh providers |
-| Mic button does nothing | Use Chrome/Edge, allow microphone; the page must be `localhost` or HTTPS |
+| Orb doesn't hear me | Use Chrome/Edge, allow microphone; the page must be `localhost` or HTTPS |
+| AI interrupts itself | Laptop speakers feed back into the mic: use headphones or untick *Interrupt the AI by talking* |
+| Old database after update | Delete `ai-service/data/leaptutor.db` to get the new v0.2 seed data |
 | No German voice | Install a German voice in Windows Settings → Time & Language → Speech |
 | Answers ignore new course file | Check the source shows `ready` in Tutor Studio; use the retrieval tester |

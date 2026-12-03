@@ -14,7 +14,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, db
-from .api import admin, chat, memory, speaking, tutors
+from .api import admin, assessments, chat, memory, speaking, tutors
 from .config import BASE_DIR, settings
 from .providers.embeddings import resolve_embeddings
 from .providers.llm import resolve_llm
@@ -46,7 +46,7 @@ app = FastAPI(
 )
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
 
-for r in (admin.router, tutors.router, chat.router, memory.router, speaking.router):
+for r in (admin.router, tutors.router, chat.router, memory.router, speaking.router, assessments.router):
     app.include_router(r)
 
 DEMO_DIR: Path = BASE_DIR / "demo"

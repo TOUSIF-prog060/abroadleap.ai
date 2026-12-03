@@ -55,7 +55,8 @@ GERMAN_MARKERS = set(
     "auf zu nach gehe gehen heute morgen gestern mir mich sehr gut auch noch schon aber oder wie was wo "
     "lerne lernst lernt spreche sprichst spricht heiße wohne komme fahre möchte trinke esse arbeite kaufe "
     "brauche mag kann muss will danke bitte hallo tschüss am im um ins zum zur vom beim fahren kommen lernen "
-    "wohnen arbeiten machen mache macht dann jetzt".split()
+    "wohnen arbeiten machen mache macht dann jetzt seine meine deine ihre unsere mein dein uhr jahre weil dass "
+    "wenn kein keine".split()
 )
 
 
@@ -235,7 +236,131 @@ def _rule_capitals(sentence: str):
     return fixed, findings[:1], False
 
 
-RULES = (_rule_verb_second, _rule_perfekt, _rule_dative, _rule_accusative, _rule_hause, _rule_feeling, _rule_capitals)
+
+# ---------------------------------------------------------------------------- v0.2 rules
+REGULAR_INFINITIVES = (
+    "lernen wohnen arbeiten machen spielen kaufen brauchen suchen trinken kochen hören sagen fragen kommen gehen "
+    "bleiben finden schreiben bringen denken stehen liegen reisen besuchen bezahlen bestellen zeigen warten öffnen "
+    "antworten tanzen schwimmen singen studieren telefonieren verstehen bekommen erklären wiederholen üben"
+).split()
+IRREGULAR_FINITE = set(
+    "habe hast hat haben habt bin bist ist sind seid kann kannst können könnt muss musst müssen müsst will willst "
+    "wollen wollt möchte möchtest möchten möchtet darf darfst dürfen soll sollst sollen mag magst mögen fahre fährst "
+    "fährt fahren fahrt esse isst essen esst spreche sprichst spricht sprechen sehe siehst sieht sehen nehme nimmst "
+    "nimmt nehmen lese liest lesen schlafe schläfst schläft schlafen weiß weißt wissen gebe gibst gibt geben helfe "
+    "hilfst hilft helfen werde wirst wird werden".split()
+)
+
+
+def _regular_forms(inf: str) -> set[str]:
+    stem = inf[:-2] if inf.endswith("en") else inf[:-1]
+    e = "e" if stem.endswith(("t", "d")) or re.search(r"[^aeiouäöülrh]n$", stem) else ""
+    du = stem + ("t" if stem.endswith(("s", "ß", "z", "x")) else e + "st")
+    return {stem + "e", du, stem + e + "t", inf}
+
+
+FINITE_FORMS = set(IRREGULAR_FINITE)
+for _inf in REGULAR_INFINITIVES:
+    FINITE_FORMS |= _regular_forms(_inf)
+INFINITIVES = set(REGULAR_INFINITIVES) | {
+    "sein", "haben", "essen", "sprechen", "sehen", "nehmen", "lesen", "schlafen", "fahren", "geben", "helfen",
+    "werden", "wissen", "aufstehen", "anrufen", "einkaufen", "fernsehen", "mitkommen", "anfangen",
+}
+SUBORDINATORS = r"weil|dass|wenn|ob|obwohl|damit|bevor|nachdem"
+MODALS = (r"kann|kannst|können|könnt|muss|musst|müssen|müsst|will|willst|wollen|wollt|möchte|möchtest|möchten|"
+          r"möchtet|darf|darfst|dürfen|soll|sollst|sollen")
+
+
+def _rule_subordinate(sentence: str):
+    """weil/dass/wenn ... the conjugated verb goes to the END of the clause."""
+    pat = re.compile(rf"\b({SUBORDINATORS})\s+({PRONOUNS}|man)\s+([a-zäöüß]+)\s+([^,.!?;]+?)(?=\s*(?:[,.!?;]|$))",
+                     re.IGNORECASE)
+    for m in pat.finditer(sentence):
+        sub, pron, verb, rest = m.group(1), m.group(2), m.group(3), m.group(4).strip()
+        if verb.lower() not in FINITE_FORMS or not _agrees("er" if pron.lower() == "man" else pron, verb):
+            continue
+        last = rest.split()[-1] if rest else ""
+        if not rest or (last.lower() in FINITE_FORMS and _agrees("er" if pron.lower() == "man" else pron, last)):
+            continue  # already verb-final
+        repl = f"{sub} {pron} {rest} {verb}"
+        fixed = sentence.replace(m.group(0), repl, 1)
+        return fixed, [("verb_final_subordinate", m.group(0), repl,
+                        f"After '{sub.lower()}' the conjugated verb ('{verb}') goes to the end of the clause.")], False
+    correct = re.search(rf"\b({SUBORDINATORS})\s+({PRONOUNS})\s+[^,.!?;]+\s([a-zäöüß]+)\s*(?:[,.!?;]|$)", sentence,
+                        re.IGNORECASE)
+    ok = bool(correct and correct.group(3).lower() in FINITE_FORMS)
+    return sentence, [], ok
+
+
+SEPARABLE = {
+    "aufstehen": ("auf", "stehen"), "anrufen": ("an", "rufen"), "einkaufen": ("ein", "kaufen"),
+    "fernsehen": ("fern", "sehen"), "ankommen": ("an", "kommen"), "abfahren": ("ab", "fahren"),
+    "mitkommen": ("mit", "kommen"), "aufräumen": ("auf", "räumen"), "einladen": ("ein", "laden"),
+    "anfangen": ("an", "fangen"), "aufhören": ("auf", "hören"), "zurückkommen": ("zurück", "kommen"),
+    "ausgehen": ("aus", "gehen"), "aufwachen": ("auf", "wachen"),
+}
+_IRREG_SEP = {"sehen": {"siehst", "sieht"}, "fahren": {"fährst", "fährt"}, "laden": {"lädst", "lädt"},
+              "fangen": {"fängst", "fängt"}}
+SEP_FORMS: dict[str, tuple[str, str, str]] = {}  # "aufstehe" -> ("auf", "stehe", "aufstehen")
+for _full, (_pre, _base) in SEPARABLE.items():
+    for _f in _regular_forms(_base) | _IRREG_SEP.get(_base, set()):
+        if _f != _base:  # the infinitive form is only wrong with wir/sie: handled below
+            SEP_FORMS[_pre + _f] = (_pre, _f, _full)
+    SEP_FORMS.setdefault(_pre + _base, (_pre, _base, _full))
+
+
+def _rule_separable(sentence: str):
+    """Ich aufstehe um 7 -> Ich stehe um 7 auf (prefix goes to the end of a main clause)."""
+    pat = re.compile(rf"(?<!\w)(?:(\w+)\s+)?({PRONOUNS})\s+({'|'.join(sorted(SEP_FORMS, key=len, reverse=True))})\b"
+                     rf"([^,.!?;]*)", re.IGNORECASE)
+    for m in pat.finditer(sentence):
+        before = (m.group(1) or "").lower()
+        if re.fullmatch(SUBORDINATORS, before):
+            continue  # "weil ich aufstehe" is correct in a subordinate clause
+        pron, word, rest = m.group(2), m.group(3), m.group(4)
+        prefix, base_form, full = SEP_FORMS[word.lower()]
+        if base_form.endswith("en") and pron.lower() not in ("wir", "sie"):
+            continue
+        repl = f"{pron} {base_form}{rest.rstrip()} {prefix}".replace("  ", " ")
+        wrong = sentence[m.start(2):m.end(4)].rstrip()
+        fixed = sentence.replace(wrong, repl, 1)
+        return fixed, [("separable_verb", f"{pron} {word}", f"{pron} {base_form} ... {prefix}",
+                        f"'{full}' is a separable verb: in a main clause the prefix '{prefix}' goes to the end.")], False
+    return sentence, [], False
+
+
+def _rule_modal(sentence: str):
+    """Ich kann sprechen Deutsch -> Ich kann Deutsch sprechen (infinitive at the end)."""
+    pat = re.compile(rf"\b({MODALS})\s+([a-zäöüß]+)\s+([^,.!?;]+?)(?=\s*(?:[,.!?;]|$))", re.IGNORECASE)
+    for m in pat.finditer(sentence):
+        modal, inf, rest = m.group(1), m.group(2), m.group(3).strip()
+        if inf.lower() not in INFINITIVES or not rest or re.match(r"(und|oder|aber|sondern)\b", rest, re.IGNORECASE):
+            continue
+        repl = f"{modal} {rest} {inf}"
+        fixed = sentence.replace(m.group(0), repl, 1)
+        return fixed, [("modal_infinitive_end", m.group(0), repl,
+                        f"With a modal verb ('{modal}') the second verb ('{inf}') goes to the end.")], False
+    correct = re.search(rf"\b({MODALS})\s+[^,.!?;]+\s({'|'.join(sorted(INFINITIVES))})\s*(?:[,.!?;]|$)", sentence,
+                        re.IGNORECASE)
+    return sentence, [], bool(correct)
+
+
+def _rule_age(sentence: str):
+    """Ich habe 20 Jahre -> Ich bin 20 Jahre alt."""
+    m = re.search(r"\b(ich|du|er|sie|es|wir|ihr)\s+(habe|hab|hast|hat|haben|habt)\s+(\d{1,3})\s+jahre(\s+alt)?\b",
+                  sentence, re.IGNORECASE)
+    if m:
+        aux = _keep_case(m.group(2), HABEN_TO_SEIN[m.group(2).lower()])
+        repl = f"{m.group(1)} {aux} {m.group(3)} Jahre alt"
+        fixed = sentence.replace(m.group(0), repl, 1)
+        return fixed, [("age_expression", m.group(0), repl,
+                        "German uses 'sein' for age: 'Ich bin 20 Jahre alt' (not 'Ich habe 20 Jahre').")], False
+    correct = re.search(r"\b(bin|bist|ist|sind|seid)\s+\d{1,3}\s+jahre\s+alt\b", sentence, re.IGNORECASE)
+    return sentence, [], bool(correct)
+
+
+RULES = (_rule_verb_second, _rule_subordinate, _rule_separable, _rule_modal, _rule_age, _rule_perfekt,
+         _rule_dative, _rule_accusative, _rule_hause, _rule_feeling, _rule_capitals)
 
 
 def detect(text: str) -> list[Finding]:
@@ -257,6 +382,8 @@ def detect(text: str) -> list[Finding]:
         rule_to_cat = {
             "_rule_perfekt": "perfekt_sein", "_rule_verb_second": "verb_second", "_rule_dative": "dative_preposition",
             "_rule_accusative": "accusative_masculine", "_rule_hause": "nach_zu_hause", "_rule_feeling": "dative_feeling",
+            "_rule_subordinate": "verb_final_subordinate", "_rule_modal": "modal_infinitive_end",
+            "_rule_age": "age_expression",
         }
         for name in correct_cats:
             cat = rule_to_cat.get(name)

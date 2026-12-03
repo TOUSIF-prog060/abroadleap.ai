@@ -57,6 +57,8 @@ async def ingest_bytes(
         log.exception("Ingestion failed for %s", filename)
         db.execute("UPDATE knowledge_sources SET status='failed', error=? WHERE id=?", (str(exc), source_id))
         raise
+    from .retriever import bump_version
+    bump_version(tenant_id, tutor_id)
     return db.query_one("SELECT * FROM knowledge_sources WHERE id=?", (source_id,))
 
 
@@ -76,4 +78,6 @@ async def reindex_tutor(tenant_id: str, tutor_id: str) -> int:
                 "UPDATE knowledge_chunks SET embedding=?, embed_model=? WHERE id=?",
                 (to_blob(vec), embedder.model_id, row["id"]),
             )
+    from .retriever import bump_version
+    bump_version(tenant_id, tutor_id)
     return len(rows)

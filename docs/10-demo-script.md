@@ -1,43 +1,50 @@
-# 10 · Client demo script (about 10 minutes)
+# 10 · Client demo script (about 12 minutes)
 
-**Before the meeting:** start the service, open http://localhost:8100/demo in Chrome, test the mic once, and check the
-badge (Live AI if Ollama runs; offline also works). Optionally delete `data/leaptutor.db` for fresh demo data.
+**Before the meeting:** delete `ai-service/data/leaptutor.db` for fresh seed data, start the service, open
+http://localhost:8100/demo in **Chrome**, allow the microphone, **use headphones**, check the badge (Live AI if Ollama
+runs; offline also works). Open a **second tab** with the same URL for step 5.
 
 ## 1. The problem (30 s)
-"LMS platforms deliver content. Their AI chatbots answer questions and forget the student. Our tutor **remembers how each
-student learns** and uses the institute's own material."
+"LMS platforms deliver content. Their AI chatbots answer questions and forget the student. Our tutor **remembers how
+each student learns**, talks with them like a teacher, and uses the institute's own material."
 
-## 2. Grounded tutor (2 min), as **Priya (new learner)**
-1. Click the suggestion **"When do I use sein in the Perfekt?"**
-   → point at the **S1 citation** and the *Course material used* panel: "It answers from Frau Schmidt's notes, not the internet."
-2. Type **"What is the capital of France?"**
-   → "It knows this isn't in the course and says so." Press **Ask my teacher** (we answer it as the teacher in step 6).
+## 2. Grounded tutor (1.5 min), as **Priya (new learner)**
+1. Click **"When do I use sein in the Perfekt?"** → point at the **S1 citation** and *Course material used*.
+2. Type **"What is the capital of France?"** → "it says this isn't in the course." Press **Ask my teacher**.
 
-## 3. Instant correction and memory (2 min), still as Priya
-1. Type **"Gestern ich habe nach Berlin gefahren und ich möchte ein Kaffee."**
-   → three correction cards appear *before* the reply finishes, each tagged *Saved to Learner Memory*.
-2. Open **Learner Memory**: Priya's Error DNA was just created from that one sentence.
+## 3. Instant correction (1 min), still Priya
+Type **"Gestern ich habe nach Berlin gefahren und ich möchte ein Kaffee."** → three correction cards appear before
+the reply finishes, each *Saved to Learner Memory*.
 
-## 4. The memory over time (2 min), switch to **Aarav (2 weeks)**
-1. Headline: *#1 pattern to fix: Perfekt with sein, slips across chat and speaking.*
-2. Show the trend, the channels (chat + speaking) and real example sentences.
-3. Click **Start practice**: the first drill is *"You wrote: … write it correctly."*
-   "His own sentence from last week. That's the difference." Answer it correctly and watch mastery rise.
+## 4. Memory across sessions (2 min), switch to **Aarav**
+1. **AI Tutor**: the right panel shows his **past conversations**; open one, it resumes exactly.
+2. Click **New chat**, type **"Hallo!"** → *"Welcome back! Last time (today, speaking) we worked on Verb in position 2."*
+3. **Learner Memory**: headline, Error DNA with channels (chat · speaking · test), **Learning journey** over two weeks.
+4. **Start practice** → the first drill is *"You wrote: … write it correctly."* (his own sentence).
 
-## 5. Speaking Room (2.5 min)
-1. **Speaking Room → At the bakery.** The AI greets you in German out loud.
-2. Tap the mic: **"Guten Morgen!"** → **"Ich möchte ein Kaffee und zwei Brötchen, bitte."**
-   → the baker answers *"Aha, einen Kaffee!"* (a natural recast), a correction card appears, and goals tick off.
-3. **"Was kostet das?"** → **"Das ist alles, tschüss!"** → **End & get report**.
-4. In the report press **Say it** on the correction → word-level pronunciation feedback.
-5. "This mistake is now in the same memory as the chat mistakes."
+## 5. Real-time memory (1 min): the "wow"
+Keep Aarav's **Learner Memory** open in tab 1. In tab 2 (also Aarav), type **"Ich aufstehe um 6 Uhr, weil ich muss arbeiten."**
+Switch back: **Live activity** shows both slips instantly and the Error DNA refreshes. "Phone, laptop, voice or
+homework: one memory, live."
 
-## 6. Teacher view (1.5 min), switch to **Teacher · Anna**
-1. **Tutor Studio:** persona, instructions, *allow general knowledge*. Upload a file live (e.g. a PDF worksheet), then
-   use the **retrieval tester** to show the tutor can find it.
-2. **Questions for you:** answer Priya's escalated question; it appears in her chat.
-3. **Class Insights:** "Three students struggle with Perfekt + sein, so that's tomorrow's lesson."
+## 6. Voice orb (3 min): **Speaking Room → At the bakery**
+1. The baker greets you out loud; the orb listens and **moves with your voice**.
+2. Just talk, no buttons: **"Guten Morgen!"** → pause → the reply starts in about a second (latency chip ⚡).
+3. **"Ich möchte ein Kaffee und zwei Brötchen, bitte."** → she answers *"Aha, einen Kaffee!"* (natural recast); the
+   correction pops up above the orb; goals tick.
+4. While she talks, **start speaking**: she stops and listens (barge-in), like a real conversation.
+5. Stay silent ~10 s: *"Kein Stress, nimm dir Zeit."* Teacher-like patience.
+6. **"Was kostet das?"** → **"Das ist alles, tschüss!"** → **End & get report** → **Say it** for pronunciation.
 
-## 7. Close (30 s)
-"Runs on free local AI, plugs into your web and mobile apps through a documented API, and the same memory works for
-IELTS English or any language pack next."
+## 7. Practice tests (1.5 min), Aarav
+**Practice Tests → My adaptive test**: "built from his Error DNA". Answer a few, submit → score plus **how the test
+changed his memory** (e.g. Perfekt 24% → 31%).
+
+## 8. Teacher view (1.5 min), switch to **Teacher · Anna**
+1. **Tutor Studio**: upload a file live, test it with the **retrieval tester**.
+2. **Questions for you**: answer Priya's and Rohan's questions; the answers land in their chats.
+3. **Class Insights**: "verb position and Perfekt hurt 3 students each: tomorrow's lesson."
+
+## 9. Close (30 s)
+"Runs on free local AI, streams in about a second, plugs into the web and both mobile apps through one documented API,
+and the same memory works for IELTS English or any language pack next."

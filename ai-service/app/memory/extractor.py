@@ -45,17 +45,18 @@ def analyse_now(text: str, language: str) -> tuple[list[DetectedError], list[str
 
 def save_findings(
     *, tenant_id: str, student_id: str, language: str, errors: list[DetectedError], correct: list[str],
-    channel: str, ref_id: str | None,
+    channel: str, ref_id: str | None, at: float | None = None,
 ) -> list[str]:
     ids = []
     for e in errors:
         ids.append(store.record_error(
             tenant_id=tenant_id, student_id=student_id, language=language, category=e.category,
             original=e.original, corrected=e.corrected, explanation=e.explanation, channel=channel,
-            ref_id=ref_id, detector=e.detector, span=e.span, fix=e.fix,
+            ref_id=ref_id, detector=e.detector, span=e.span, fix=e.fix, at=at,
         ))
     for cat in correct:
-        store.record_correct_use(tenant_id=tenant_id, student_id=student_id, language=language, category=cat)
+        store.record_correct_use(tenant_id=tenant_id, student_id=student_id, language=language, category=cat,
+                                 channel=channel)
     return ids
 
 

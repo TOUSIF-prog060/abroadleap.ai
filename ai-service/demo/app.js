@@ -43,6 +43,7 @@ function show(view) {
   if (view === "insights") loadInsights();
   if (view === "speaking") loadScenarios();
   if (view === "chat") loadMemoryMini();
+  if (view === "tests") loadTests();
 }
 $$("#nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 $$("[data-goto]").forEach((b) => b.addEventListener("click", () => show(b.dataset.goto)));
@@ -51,7 +52,8 @@ $("#identity").addEventListener("change", (e) => {
   const [role, id, name] = e.target.value.split("|");
   me = { role, id, name };
   applyRole();
-  resetChat();
+  restoreChat();
+  startMemoryStream();
   show(role === "teacher" ? "studio" : "chat");
 });
 function applyRole() {
@@ -83,7 +85,47 @@ const SUGGESTIONS = [
   "Explain the dative prepositions",
   "Ich bin kalt und ich gehe zu Hause.",
 ];
-function resetChat() {
+const convKey = () => `lt_conv_${me.id}`;
+
+async function loadConversations() {
+  const box = $("#convList");
+  try {
+    const list = await api(`/v1/conversations?tutor_id=${TUTOR_ID}&limit=15`);
+    box.innerHTML = list.length ? list.map((c) => `
+      <button class="conv-item ${c.id === conversationId ? "active" : ""}" data-conv="${c.id}">
+        <div>${esc(c.title || "Tutor chat")}</div>
+        <div class="m">${new Date(c.last_message_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${c.message_count} msgs${c.mistakes ? ` · 🧬 ${c.mistakes}` : ""}</div>
+      </button>`).join("") : "No past conversations yet.";
+    $$("[data-conv]").forEach((b) => b.onclick = () => openConversation(b.dataset.conv));
+  } catch { box.textContent = "-"; }
+}
+
+async function openConversation(id) {
+  let msgs;
+  try { msgs = await api(`/v1/conversations/${id}/messages`); } catch { localStorage.removeItem(convKey()); return; }
+  conversationId = id; localStorage.setItem(convKey(), id);
+  $("#askTeacher").disabled = false;
+  $("#messages").innerHTML = "";
+  let lastUser = null;
+  for (const m of msgs) {
+    if (m.role === "user") { lastUser = addBubble("user", esc(m.content)); continue; }
+    if (lastUser) {
+      const errs = (m.detected_errors || []);
+      if (errs.length) { const node = addBubble("ai", ""); renderMistakesBefore(node, errs); node.remove(); }
+      lastUser = null;
+    }
+    const b = addBubble(`ai ${m.provider === "teacher" ? "teacher" : ""}`, renderCites(m.content));
+    if (m.citations?.length) {
+      const foot = document.createElement("div"); foot.className = "msg-foot";
+      foot.innerHTML = m.citations.map((c) => `<span class="chip">📖 ${c.ref}: ${esc(c.section.split(" > ").slice(-1)[0])}</span>`).join("");
+      b.appendChild(foot);
+    }
+  }
+  loadConversations();
+}
+
+function resetChat(keepStored = false) {
+  if (!keepStored) localStorage.removeItem(convKey());
   conversationId = null;
   $("#askTeacher").disabled = true;
   $("#messages").innerHTML = `<div class="empty-chat"><h3>Practise German with your course tutor</h3>
@@ -96,8 +138,14 @@ function resetChat() {
   });
   $("#sourcesPanel").innerHTML = "Sources the tutor reads for each answer appear here.";
   loadMemoryMini();
+  loadConversations();
 }
-$("#newChat").onclick = resetChat;
+$("#newChat").onclick = () => resetChat();
+async function restoreChat() {
+  resetChat(true);
+  const saved = localStorage.getItem(convKey());
+  if (saved) await openConversation(saved);
+}
 
 async function loadTutorHeader() {
   try {
@@ -167,6 +215,7 @@ async function sendMessage(text) {
         const data = JSON.parse((block.match(/^data: (.*)$/m) || [])[1] || "{}");
         if (ev === "meta") {
           meta = data; conversationId = data.conversation_id; $("#askTeacher").disabled = false;
+          localStorage.setItem(convKey(), conversationId);
           renderSources(data.sources);
           renderMistakesBefore(ai, data.detected_errors);
         } else if (ev === "token") {
@@ -186,7 +235,7 @@ async function sendMessage(text) {
           ai.appendChild(foot);
           renderSources(meta?.sources || [], data.citations);
           if (!data.memory.errors.length && data.memory.correct.length) renderMistakes([], data.memory.correct);
-          loadMemoryMini();
+          loadConversations();
         } else if (ev === "error") { throw new Error(data.message); }
       }
     }
@@ -225,30 +274,25 @@ async function loadMemoryMini() {
   } catch { $("#memoryMini").textContent = "-"; }
 }
 
-// ---------------------------------------------------------------- SPEAKING ROOM
+// ---------------------------------------------------------------- SPEAKING ROOM (voice orb)
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let session = null, recog = null, listening = false, germanVoice = null;
+let session = null, voice = null;
 
-function pickVoice(lang = "de-DE") {
-  const voices = speechSynthesis.getVoices();
-  germanVoice = voices.find((v) => v.lang === lang && /Google|Microsoft|Natural/i.test(v.name)) || voices.find((v) => v.lang?.startsWith(lang.slice(0, 2))) || null;
-}
-if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = () => pickVoice(); }
-function speak(text, lang = "de-DE") {
+function speak(text, lang = "de-DE") {   // used by the report's "Hear it" and phrase tips
   return new Promise((resolve) => {
     if (!("speechSynthesis" in window)) return resolve();
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang; if (germanVoice) u.voice = germanVoice;
-    u.rate = parseFloat($("#rate").value || "0.9");
-    u.onend = resolve; u.onerror = resolve;
+    const u = new SpeechSynthesisUtterance(text); u.lang = lang;
+    const v = speechSynthesis.getVoices().find((x) => x.lang === lang && /Natural|Online|Google/i.test(x.name)) || speechSynthesis.getVoices().find((x) => x.lang === lang);
+    if (v) u.voice = v;
+    u.rate = parseFloat($("#rate").value || "0.9"); u.onend = resolve; u.onerror = resolve;
     speechSynthesis.speak(u);
   });
 }
 
 async function loadScenarios() {
   if (session) return;
-  $("#speechSupport").textContent = SR ? "🎙️ Voice works in this browser. Allow microphone access when asked."
+  $("#speechSupport").textContent = SR ? "🎙️ Hands-free voice works in this browser. Allow microphone access when asked."
     : "⚠️ This browser has no built-in speech recognition. Use Chrome or Edge for voice, or type your answers.";
   const list = await api("/v1/speaking/scenarios");
   $("#scenarioGrid").innerHTML = list.map((s) => `
@@ -262,6 +306,25 @@ async function loadScenarios() {
   $$(".scenario").forEach((c) => c.onclick = () => startSession(c.dataset.id));
 }
 
+function setStageStatus(st, label) {
+  $("#stageStatus").textContent = label || "";
+  $("#stageStatus").dataset.state = st;
+  $("#orbToggle").textContent = st === "paused" ? "▶" : "⏸";
+}
+function renderGoals(state) {
+  $("#goalChips").innerHTML = session.scenario.goals.length
+    ? session.scenario.goals.map((g) => `<span class="goal-chip ${state[g.id] ? "done" : ""}">${state[g.id] ? "✓" : "○"} ${esc(g.text)}</span>`).join("")
+    : `<span class="goal-chip">💬 Free conversation: talk about anything</span>`;
+}
+function addTurn(who, text, extra = "") {
+  const d = document.createElement("div");
+  d.className = `turn ${who}`;
+  d.innerHTML = `<span class="who">${who === "ai" ? "AI partner" : "You"}${extra}</span>${esc(text)}`;
+  $("#turns").appendChild(d); $("#turns").scrollTop = $("#turns").scrollHeight;
+  return d;
+}
+let currentAiTurn = null;
+
 async function startSession(id) {
   try {
     session = await api("/v1/speaking/sessions", { method: "POST", body: JSON.stringify({ scenario_id: id }) });
@@ -269,75 +332,65 @@ async function startSession(id) {
   $("#scenarioPicker").classList.add("hidden"); $("#reportView").classList.add("hidden"); $("#sessionView").classList.remove("hidden");
   $("#sessTitle").textContent = session.scenario.title;
   $("#sessPersona").textContent = session.scenario.persona;
-  $("#turns").innerHTML = "";
+  $("#turns").innerHTML = ""; $("#caption").innerHTML = "&nbsp;"; $("#latency").textContent = "⚡ –";
+  $("#rate").value = /A1|A2/.test(session.scenario.level) ? "0.9" : "1";
   $("#tipList").innerHTML = session.scenario.tips.map((t) => `<li title="Click to hear it">🔈 ${esc(t)}</li>`).join("");
   $$("#tipList li").forEach((li, i) => li.onclick = () => speak(session.scenario.tips[i], session.scenario.speech_lang));
   renderGoals(session.goals);
-  pickVoice(session.scenario.speech_lang);
-  addTurn("ai", session.ai_text);
-  await speak(session.ai_text, session.scenario.speech_lang);
-}
-function renderGoals(state) {
-  $("#goalList").innerHTML = session.scenario.goals.length
-    ? session.scenario.goals.map((g) => `<li class="${state[g.id] ? "done" : ""}">${esc(g.text)}</li>`).join("")
-    : "<li>Just talk! Lena will keep the conversation going.</li>";
-}
-function addTurn(who, text, extra = "") {
-  const d = document.createElement("div");
-  d.className = `turn ${who}`;
-  d.innerHTML = `<span class="who">${who === "ai" ? "AI partner" : "You"}${extra}</span>${esc(text)}`;
-  $("#turns").appendChild(d); $("#turns").scrollTop = $("#turns").scrollHeight;
+  currentAiTurn = null;
+
+  voice = new VoiceConversation({
+    session, headers, canvas: $("#orb"),
+    callbacks: {
+      onState: (st, label) => setStageStatus(st, label),
+      onInterim: (t) => { $("#caption").innerHTML = `<span class="you">You:</span> ${esc(t)}`; },
+      onUserText: (t, conf) => { addTurn("learner", t, conf != null ? ` · clarity ${Math.round(conf * 100)}%` : ""); currentAiTurn = null; },
+      onFeedback: (d) => {
+        session.goals = d.goals; renderGoals(d.goals);
+        d.goals_completed_now.forEach((gid) => toast(`🎯 Goal reached: ${session.scenario.goals.find((g) => g.id === gid).text}`));
+        if (d.feedback.errors.length) {
+          const e = d.feedback.errors[0];
+          const f = document.createElement("div"); f.className = "turn-fix";
+          f.innerHTML = `💡 <s>${esc(e.span)}</s> → <b>${esc(e.fix)}</b><br>${esc(e.explanation)}<div class="saved">🧬 saved to Learner Memory</div>`;
+          $("#turns").appendChild(f);
+          const pop = $("#fixPop"); pop.innerHTML = `💡 <b>${esc(e.fix)}</b>`; pop.classList.remove("hidden");
+          clearTimeout(pop._h); pop._h = setTimeout(() => pop.classList.add("hidden"), 4500);
+        }
+        if (d.scene_complete) toast("🎉 All goals done! Say goodbye, then 'End & get report'.", 5000);
+      },
+      onAiSentence: (t) => {
+        if (!currentAiTurn) currentAiTurn = addTurn("ai", t);
+        else currentAiTurn.innerHTML += " " + esc(t);
+        $("#turns").scrollTop = $("#turns").scrollHeight;
+      },
+      onCaption: (t) => { $("#caption").innerHTML = `<span class="ai">${esc(session?.scenario.persona.split(",")[0] || "AI")}:</span> ${esc(t)}`; },
+      onAiDone: () => {},
+      onLatency: (ms) => { $("#latency").textContent = `⚡ ${ms} ms`; $("#latency").className = `lat-chip ${ms < 1200 ? "good" : ms < 2500 ? "ok" : "slow"}`; },
+      onInterrupted: () => { currentAiTurn?.classList.add("cut"); currentAiTurn = null; },
+      onNudge: () => { currentAiTurn = null; },
+      onError: (m) => toast(m, 4500),
+    },
+  });
+  voice.bargeEnabled = $("#bargeIn").checked;
+  await voice.start(session.ai_text);
 }
 
-async function sendTurn(text, confidence = null) {
-  text = text.trim(); if (!text || !session) return;
-  addTurn("learner", text, confidence != null ? ` · clarity ${Math.round(confidence * 100)}%` : "");
-  $("#micStatus").textContent = "Thinking...";
-  try {
-    const r = await api(`/v1/speaking/sessions/${session.session_id}/turns`, { method: "POST", body: JSON.stringify({ text, confidence }) });
-    if (r.feedback.errors.length) {
-      const f = document.createElement("div"); f.className = "turn-fix";
-      f.innerHTML = `💡 <b>${esc(r.feedback.corrected)}</b><br>${esc(r.feedback.errors[0].explanation)}`;
-      $("#turns").appendChild(f);
-    }
-    session.goals = r.goals; renderGoals(r.goals);
-    r.goals_completed_now.forEach((gid) => toast(`🎯 Goal reached: ${session.scenario.goals.find((g) => g.id === gid).text}`));
-    addTurn("ai", r.ai_text);
-    $("#micStatus").textContent = "AI is speaking...";
-    await speak(r.ai_text, session.scenario.speech_lang);
-    $("#micStatus").textContent = r.scene_complete ? "🎉 Scene complete! Click 'End & get report'." : "Tap the mic and answer";
-  } catch (e) { toast(e.message); $("#micStatus").textContent = "Tap the mic and speak German"; }
-}
-
-$("#micBtn").onclick = () => {
-  if (!SR) return toast("Voice input needs Chrome or Edge. You can type your answer below.");
-  if (listening) { recog?.stop(); return; }
-  speechSynthesis.cancel();
-  recog = new SR();
-  recog.lang = session?.scenario.speech_lang || "de-DE";
-  recog.interimResults = true; recog.maxAlternatives = 1; recog.continuous = false;
-  recog.onstart = () => { listening = true; $("#micBtn").classList.add("listening"); $("#micStatus").textContent = "Listening... (take your time)"; };
-  recog.onresult = (e) => {
-    let interim = "", final = null, conf = null;
-    for (const r of e.results) {
-      if (r.isFinal) { final = (final || "") + r[0].transcript; conf = r[0].confidence || null; }
-      else interim += r[0].transcript;
-    }
-    $("#interim").textContent = interim || final || "";
-    if (final) { recog._final = final; recog._conf = conf; }
-  };
-  recog.onerror = (e) => { if (e.error !== "no-speech" && e.error !== "aborted") toast(`Microphone: ${e.error}`); };
-  recog.onend = () => {
-    listening = false; $("#micBtn").classList.remove("listening"); $("#interim").textContent = "";
-    if (recog._final) sendTurn(recog._final, recog._conf); else $("#micStatus").textContent = "Didn't catch that. Tap and try again.";
-  };
-  recog.start();
+$("#orb").onclick = () => voice?.togglePause();
+$("#orbToggle").onclick = () => voice?.togglePause();
+$("#muteBtn").onclick = () => {
+  if (!voice) return; voice.setMuted(!voice.muted);
+  $("#muteBtn").textContent = voice.muted ? "🔇" : "🎙️"; $("#muteBtn").classList.toggle("off", voice.muted);
 };
-$("#speakTypeForm").addEventListener("submit", (e) => { e.preventDefault(); sendTurn($("#speakInput").value); $("#speakInput").value = ""; });
+$("#typeToggle").onclick = () => { $("#speakTypeForm").classList.toggle("hidden"); $("#speakInput").focus(); };
+$("#bargeIn").onchange = (e) => { if (voice) voice.bargeEnabled = e.target.checked; };
+$("#speakTypeForm").addEventListener("submit", (e) => {
+  e.preventDefault(); const t = $("#speakInput").value.trim(); if (!t || !voice) return;
+  $("#speakInput").value = ""; voice.typed(t);
+});
 
 $("#endSession").onclick = async () => {
   if (!session) return;
-  speechSynthesis.cancel();
+  voice?.stop(); voice = null;
   const rep = await api(`/v1/speaking/sessions/${session.session_id}/end`, { method: "POST" });
   const lang = session.scenario.speech_lang;
   session = null;
@@ -382,20 +435,27 @@ function practiseSaying(target, outSel, lang) {
 
 // ---------------------------------------------------------------- LEARNER MEMORY
 function memoryStudent() { return me.role === "student" ? me.id : $("#memStudent").value; }
-$("#memStudent").onchange = () => loadMemory();
+$("#memStudent").onchange = () => { loadMemory(); startMemoryStream(); $("#liveFeed").innerHTML = "Waiting for activity…"; };
 
 async function loadMemory() {
   const sid = memoryStudent();
   $("#drillArea").innerHTML = "";
   $("#startDrills").classList.toggle("hidden", me.role !== "student");
-  const [p, tl] = await Promise.all([api(`/v1/memory/${sid}/profile`), api(`/v1/memory/${sid}/timeline?limit=12`)]);
+  const [p, tl, jr] = await Promise.all([api(`/v1/memory/${sid}/profile`), api(`/v1/memory/${sid}/timeline?limit=12`),
+    api(`/v1/memory/${sid}/journey?limit=12`)]);
+  const icon = { chat: "💬", speaking: "🎙️", test: "📝" };
+  $("#journey").innerHTML = jr.length ? jr.map((j) => `<div class="j"><span class="ic">${icon[j.kind] || "•"}</span><div>
+      <div class="t">${esc(j.title)}</div>
+      <div class="muted">${esc(j.when)} · ${j.kind === "test" ? `score ${j.score}/${j.max_score}` : `${j.messages} ${j.kind === "chat" ? "messages" : "turns"}`}
+      ${j.patterns.length ? ` · worked on ${j.patterns.map(esc).join(", ")}` : ""}</div></div></div>`).join("")
+    : "<p class='muted'>No sessions yet.</p>";
   $("#memHeadline").innerHTML = p.headline
     ? `<div class="big">🧬</div><div><b>${esc(p.headline)}</b><div class="small" style="opacity:.8">${p.total_errors} mistakes analysed · ${p.skills_tracked} patterns tracked · ${p.due_count} due for review</div></div>`
     : `<div class="big">🌱</div><div><b>No patterns yet.</b><div class="small" style="opacity:.8">Chat or speak in German and the memory builds itself.</div></div>`;
   $("#dna").innerHTML = p.skills.length ? p.skills.map((s) => {
     const ex = s.recent_examples[0];
     const trend = { better: "↘ fewer mistakes this week", worse: "↗ more mistakes this week", steady: "→ steady" }[s.trend];
-    return `<div class="skill">
+    return `<div class="skill" data-cat="${s.category}">
       <div class="skill-top"><span class="skill-name">${esc(s.label)}</span><span class="status ${s.status}">${s.status.replace("_", " ")}</span></div>
       <div class="skill-meta">mastery <b>${pct(s.mastery)}%</b> · ${s.error_count} mistakes · ${s.correct_count} correct
         ${s.seen_in.map((c) => `<span class="chip">${esc(c)}</span>`).join("")} ${s.error_count ? `· ${trend}` : ""} ${s.due_for_review ? '· <b style="color:var(--violet)">due for review</b>' : ""}</div>
@@ -437,6 +497,122 @@ function nextDrill() {
     $("#drillForm button").disabled = true;
     setTimeout(nextDrill, res.correct ? 1300 : 3200);
   };
+}
+
+// ---------------------------------------------------------------- PRACTICE TESTS
+let currentTest = null, testAnswers = {};
+
+async function loadTests() {
+  $("#testRunner").classList.add("hidden"); $("#testResult").classList.add("hidden"); $("#testCatalogue").classList.remove("hidden");
+  if (me.role !== "student") { $("#testCatalogue").innerHTML = "<div class='card muted'>Switch to a student to take a practice test.</div>"; return; }
+  const [c, hist] = await Promise.all([api("/v1/assessments"), api("/v1/assessments/history")]);
+  $("#testCatalogue").innerHTML = `
+    <div class="card test-hero"><div><h2 style="color:white">⭐ ${esc(c.adaptive.title)}</h2><p>${esc(c.adaptive.description)}</p></div>
+      <button class="primary" id="startAdaptive">Start · ${c.adaptive.questions} questions</button></div>
+    <h3>Level checks</h3>
+    <div class="test-grid">${c.level.map((l) => `<div class="card test-card" data-level="${l.level}"><h3>${esc(l.title)}</h3><div class="n">${l.questions} mixed questions</div></div>`).join("")}</div>
+    <h3>Lesson tests</h3>
+    <div class="test-grid">${c.lessons.map((l) => `<div class="card test-card" data-lesson="${l.lesson}"><h3>${esc(l.title)}</h3><div class="n">${l.questions} questions</div></div>`).join("")}</div>
+    ${hist.length ? `<div class="card"><h3>Your recent results</h3><table><tr><th>Test</th><th>Score</th><th>When</th></tr>${hist.map((h) =>
+      `<tr><td>${esc(h.title)}</td><td>${h.score}/${h.max_score}</td><td>${new Date(h.submitted_at * 1000).toLocaleDateString()}</td></tr>`).join("")}</table></div>` : ""}`;
+  $("#startAdaptive").onclick = () => startTest({ kind: "adaptive" });
+  $$("[data-level]").forEach((el) => el.onclick = () => startTest({ kind: "level", level: el.dataset.level }));
+  $$("[data-lesson]").forEach((el) => el.onclick = () => startTest({ kind: "lesson", lesson: el.dataset.lesson }));
+}
+
+async function startTest(body) {
+  currentTest = await api("/v1/assessments/start", { method: "POST", body: JSON.stringify(body) });
+  testAnswers = {};
+  $("#testCatalogue").classList.add("hidden"); $("#testRunner").classList.remove("hidden");
+  const kindLabel = { mcq: "Choose one", gap: "Fill the gap", transform: "Write the sentence" };
+  $("#testRunner").innerHTML = `<div class="card-head"><h2>${esc(currentTest.title)}</h2><button class="ghost" id="cancelTest">Cancel</button></div>` +
+    currentTest.questions.map((q, i) => `<div class="card q-card" id="qc-${q.id}">
+      <div class="qh"><span>Question ${i + 1} of ${currentTest.questions.length} · ${kindLabel[q.kind]}</span><span>${esc(q.label)}</span></div>
+      <div class="qp">${esc(q.prompt)}</div>
+      ${q.kind === "mcq" ? `<div class="opts">${q.options.map((o) => `<button class="opt" data-q="${q.id}" data-o="${esc(o)}">${esc(o)}</button>`).join("")}</div>`
+        : `<input data-qi="${q.id}" autocomplete="off" placeholder="Your answer" />`}
+      <div class="res-line" id="qr-${q.id}"></div></div>`).join("") +
+    `<button class="primary" id="submitTest">Submit and see results</button>`;
+  $$(".opt").forEach((b) => b.onclick = () => {
+    $$(`.opt[data-q="${b.dataset.q}"]`).forEach((x) => x.classList.remove("sel")); b.classList.add("sel");
+    testAnswers[b.dataset.q] = b.dataset.o;
+  });
+  $$("[data-qi]").forEach((inp) => inp.oninput = () => { testAnswers[inp.dataset.qi] = inp.value; });
+  $("#cancelTest").onclick = loadTests;
+  $("#submitTest").onclick = submitTest;
+}
+
+async function submitTest() {
+  const r = await api(`/v1/assessments/attempts/${currentTest.attempt_id}/submit`, { method: "POST", body: JSON.stringify({ answers: testAnswers }) });
+  r.questions.forEach((q) => {
+    const card = $(`#qc-${q.id}`); card.classList.add(q.correct ? "ok" : "bad");
+    $(`#qr-${q.id}`).innerHTML = q.correct ? `✓ <b style="color:var(--mint)">Richtig!</b>`
+      : `✗ ${q.your_answer ? `You wrote <s>${esc(q.your_answer)}</s>. ` : "No answer. "}Correct: <b style="color:var(--mint)">${esc(q.expected)}</b><br><span class="muted">${esc(q.explanation)}</span>`;
+  });
+  $("#submitTest").remove(); $("#cancelTest").textContent = "Back to tests";
+  $("#testResult").classList.remove("hidden");
+  $("#testResult").innerHTML = `<div class="card" style="margin-top:12px">
+      <div class="card-head"><div><div class="score-big">${r.score}/${r.max_score}</div><div class="muted">${r.percent}% · ${esc(r.verdict)}</div></div>
+      <button class="primary" id="toMemory">See my Learner Memory →</button></div>
+      <h3>🧬 How this test changed your memory</h3>
+      ${r.categories.map((c) => { const d = Math.round((c.mastery_after - c.mastery_before) * 100);
+        return `<div class="mem-change"><span>${esc(c.label)} <span class="muted">(${c.correct}/${c.total})</span></span>
+          <span>${pct(c.mastery_before)}% → <b>${pct(c.mastery_after)}%</b> <span class="delta ${d >= 0 ? "up" : "down"}">${d >= 0 ? "+" : ""}${d}</span></span></div>`; }).join("")}
+      <p class="muted small">${esc(r.note)}</p></div>`;
+  $("#toMemory").onclick = () => show("memory");
+  $("#testRunner").scrollIntoView({ behavior: "smooth" });
+}
+
+// ---------------------------------------------------------------- REAL-TIME MEMORY STREAM
+let memStream = null, memRefreshTimer = null;
+
+function memoryTarget() { return me.role === "student" ? me.id : $("#memStudent").value; }
+
+async function startMemoryStream() {
+  memStream?.abort();
+  const ctrl = new AbortController(); memStream = ctrl;
+  const sid = memoryTarget();
+  let backoff = 1000;
+  while (!ctrl.signal.aborted) {
+    try {
+      const res = await fetch(`/v1/memory/${sid}/stream`, { headers: headers(false), signal: ctrl.signal });
+      if (!res.ok) throw new Error(res.status);
+      $("#liveDot").classList.add("on"); backoff = 1000;
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
+      while (true) {
+        const { value, done } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true }); let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const block = buf.slice(0, i); buf = buf.slice(i + 2);
+          if ((block.match(/^event: (.*)$/m) || [])[1] === "memory") onMemoryEvent(JSON.parse(block.match(/^data: (.*)$/m)[1]));
+        }
+      }
+    } catch (e) { if (ctrl.signal.aborted) return; }
+    $("#liveDot").classList.remove("on");
+    await new Promise((r) => setTimeout(r, backoff)); backoff = Math.min(15000, backoff * 2);
+  }
+}
+
+function onMemoryEvent(ev) {
+  const up = ev.mastery >= ev.previous_mastery;
+  const verb = { error: "slip noticed", correct: "used correctly", drill_correct: "drill correct", test_correct: "test answer correct" }[ev.type] || ev.type;
+  const feed = $("#liveFeed");
+  if (feed.querySelector(".muted-start") || feed.textContent.startsWith("Waiting")) feed.innerHTML = "";
+  const item = document.createElement("div");
+  item.className = `live-item ${up ? "up" : ""}`;
+  item.innerHTML = `<span class="d">${up ? "▲" : "▼"} ${esc(ev.label)}</span> · ${esc(verb)} in ${esc(ev.channel)}
+    ${ev.span ? `<br><s>${esc(ev.span)}</s> → <b>${esc(ev.fix)}</b>` : ""}
+    <br><span class="muted">mastery ${pct(ev.previous_mastery)}% → ${pct(ev.mastery)}% · ${new Date(ev.at * 1000).toLocaleTimeString()}</span>`;
+  feed.prepend(item);
+  while (feed.children.length > 12) feed.lastChild.remove();
+  clearTimeout(memRefreshTimer);
+  memRefreshTimer = setTimeout(async () => {   // debounce: one refresh for a burst of events
+    if ($("#view-memory").classList.contains("active")) {
+      await loadMemory();
+      $$(".skill").forEach((el) => { if (el.dataset.cat === ev.category) el.classList.add("flash"); });
+    }
+    if ($("#view-chat").classList.contains("active")) loadMemoryMini();
+  }, 350);
 }
 
 // ---------------------------------------------------------------- TUTOR STUDIO
@@ -508,4 +684,5 @@ async function loadInsights() {
 applyRole();
 loadHealth();
 loadTutorHeader();
-resetChat();
+restoreChat();
+startMemoryStream();

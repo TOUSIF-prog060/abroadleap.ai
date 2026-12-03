@@ -4,12 +4,17 @@
 Tutor chat with RAG and citations, Learner Memory with drills, Speaking Room, Tutor Studio, Class Insights,
 offline/Ollama/OpenAI-compatible providers, 35 tests, documentation.
 
+## v0.2 ✅ (this release)
+Voice orb with streaming + barge-in, real-time and episodic memory, conversation history, practice tests,
+expanded reference data (11 rules, 17 patterns, 48 questions, 8 scenarios, 18 lessons), performance layer, 59 tests.
+
 ## Phase 1: Integration (2–3 weeks)
 * Backend proxy `/api/ai/*` with JWT → identity headers; `SERVICE_KEY` on.
 * Course enrolment enforcement (`X-Course-Ids`).
 * Mobile screens (frontend team) on the same API: chat (SSE), memory, drills, speaking with device STT/TTS.
 * LMS hook: homework and test submissions → `POST /v1/memory/{student}/analyse`.
-* Move to PostgreSQL + pgvector, background queue for ingestion and deep analysis.
+* Move to PostgreSQL + pgvector, Redis (cache + memory event pub/sub), background queue for ingestion and deep analysis.
+* `DELETE /v1/memory/{student_id}` for data-deletion requests; escalation webhook for the staff app.
 
 ## Phase 2: Quality (3–4 weeks)
 * Golden question sets per course; retrieval and answer evals in CI; prompt versioning with rollback.

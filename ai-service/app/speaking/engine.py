@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import difflib
 import re
-from typing import Any
+import time
+from typing import Any, AsyncIterator
 
 from fastapi import HTTPException
 
 from .. import db
 from ..memory import extractor, store
-from ..providers.llm import LLMRequest, complete, get_llm
+from ..providers.llm import LLMRequest, StreamStats, stream_llm
 from ..security import Identity
 from .scenarios import FREE_TALK_QUESTIONS, SCENARIOS, Scenario
 
@@ -47,8 +48,13 @@ def start_session(identity: Identity, scenario_id: str) -> dict[str, Any]:
         "INSERT INTO speaking_sessions (id,tenant_id,student_id,scenario_id,goals_state,started_at) VALUES (?,?,?,?,?,?)",
         (session_id, identity.tenant_id, identity.user_id, scenario_id, db.dumps(goals), db.now()),
     )
-    _add_turn(identity, session_id, "ai", sc.opening, None)
-    return {"session_id": session_id, "scenario": sc.public(), "ai_text": sc.opening, "goals": goals}
+    opening = sc.opening
+    past = [p for p in store.recent_sessions(identity.tenant_id, identity.user_id, 3) if p["kind"] == "speaking"]
+    if past and sc.id == "free_talk":
+        opening = "Hallo, schön, dich wiederzusehen! Wie geht's dir heute?"
+    _add_turn(identity, session_id, "ai", opening, None)
+    return {"session_id": session_id, "scenario": sc.public(), "ai_text": opening, "goals": goals,
+            "returning": bool(past)}
 
 
 def _add_turn(identity: Identity, session_id: str, speaker: str, text: str, confidence: float | None) -> str:
@@ -96,7 +102,39 @@ def _offline_reply(sc: Scenario, goals: dict, newly: list[str], errors, correcte
     return " ".join(p for p in parts if p)
 
 
-async def learner_turn(identity: Identity, session_id: str, text: str, confidence: float | None) -> dict[str, Any]:
+_SENTENCE_END = re.compile(r"([.!?…]+)(\s+|$)")
+
+
+def _pop_sentences(buf: str, final: bool = False) -> tuple[list[str], str]:
+    """Split streamed text into speakable sentences as early as possible.
+    A sentence is released at . ! ? (or at a comma once it is long), so text-to-speech can start
+    on sentence 1 while the model is still writing sentence 2."""
+    out: list[str] = []
+    while True:
+        m = _SENTENCE_END.search(buf)
+        if m and m.end() >= 6:
+            out.append(buf[:m.end()].strip())
+            buf = buf[m.end():]
+            continue
+        if len(buf) > 90 and "," in buf[40:]:
+            cut = buf.index(",", 40) + 1
+            out.append(buf[:cut].strip())
+            buf = buf[cut:]
+            continue
+        break
+    if final and buf.strip():
+        out.append(buf.strip())
+        buf = ""
+    return [_for_speech(x) for x in out if _for_speech(x)], buf
+
+
+async def learner_turn_stream(
+    identity: Identity, session_id: str, text: str, confidence: float | None, interrupted: bool = False,
+) -> AsyncIterator[dict[str, Any]]:
+    """One spoken turn, streamed.
+    Events: `feedback` (instant: corrections + goals, before the model starts),
+            `sentence` (each speakable sentence as soon as it is complete), `done`."""
+    t0 = time.perf_counter()
     s = _load_session(identity, session_id)
     if s["status"] != "live":
         raise HTTPException(409, "Session already ended")
@@ -105,9 +143,6 @@ async def learner_turn(identity: Identity, session_id: str, text: str, confidenc
     turn_id = _add_turn(identity, session_id, "learner", text, confidence)
 
     errors, correct, corrected = extractor.analyse_now(text, sc.language)
-    extractor.save_findings(tenant_id=identity.tenant_id, student_id=identity.user_id, language=sc.language,
-                            errors=errors, correct=correct, channel="speaking", ref_id=turn_id)
-
     newly = []
     for g in sc.goals:
         if not goals.get(g.id) and re.search(g.triggers, text, re.IGNORECASE):
@@ -116,6 +151,17 @@ async def learner_turn(identity: Identity, session_id: str, text: str, confidenc
     step = s["step"] + 1
     open_goals = [g for g in sc.goals if not goals[g.id]]
     finished = bool(sc.goals) and not open_goals
+    db.execute("UPDATE speaking_sessions SET goals_state=?, step=? WHERE id=?", (db.dumps(goals), step, session_id))
+
+    yield {
+        "event": "feedback", "goals": goals, "goals_completed_now": newly, "scene_complete": finished,
+        "feedback": {"errors": [e.as_dict() for e in errors], "correct": correct,
+                     "corrected": corrected if errors else None},
+        "server_ms": round((time.perf_counter() - t0) * 1000, 1),
+    }
+    # Memory write after the instant feedback (it also pushes a real-time memory event).
+    extractor.save_findings(tenant_id=identity.tenant_id, student_id=identity.user_id, language=sc.language,
+                            errors=errors, correct=correct, channel="speaking", ref_id=turn_id)
 
     history = db.query("SELECT speaker, text FROM speaking_turns WHERE session_id=? ORDER BY created_at DESC LIMIT 10",
                        (session_id,))
@@ -127,27 +173,48 @@ async def learner_turn(identity: Identity, session_id: str, text: str, confidenc
                    f"All goals are done: close the scene warmly, e.g. '{sc.closing}'" if sc.goals else
                    "Keep the chat going with a simple question about daily life."),
         memory=store.memory_brief_for_prompt(identity.tenant_id, identity.user_id, sc.language, 2).replace("\n", " "),
-    )}]
+    ) + ("\nThe learner interrupted you: respond to what they just said, don't finish your old sentence."
+         if interrupted else "")}]
     for h in reversed(history):
         messages.append({"role": "user" if h["speaker"] == "learner" else "assistant", "content": h["text"]})
 
-    reply, stats = await complete(LLMRequest(
+    stats = StreamStats()
+    buf, spoken, first_ms = "", [], None
+    async for piece in stream_llm(LLMRequest(
         messages=messages, task="speaking_reply", temperature=0.6, max_tokens=120,
         usage_ctx={"tenant_id": identity.tenant_id, "user_id": identity.user_id, "feature": "speaking.turn"},
         fallback=lambda: _offline_reply(sc, goals, newly, errors, corrected, step),
-    ))
-    reply = _for_speech(reply)
-    _add_turn(identity, session_id, "ai", reply, None)
-    db.execute("UPDATE speaking_sessions SET goals_state=?, step=? WHERE id=?", (db.dumps(goals), step, session_id))
+    ), stats):
+        buf += piece
+        sentences, buf = _pop_sentences(buf)
+        for sentence in sentences:
+            if first_ms is None:
+                first_ms = round((time.perf_counter() - t0) * 1000, 1)
+            spoken.append(sentence)
+            yield {"event": "sentence", "text": sentence}
+    sentences, _ = _pop_sentences(buf, final=True)
+    for sentence in sentences:
+        if first_ms is None:
+            first_ms = round((time.perf_counter() - t0) * 1000, 1)
+        spoken.append(sentence)
+        yield {"event": "sentence", "text": sentence}
 
-    return {
-        "ai_text": reply, "goals": goals, "goals_completed_now": newly, "scene_complete": finished,
-        "feedback": {
-            "errors": [e.as_dict() for e in errors], "correct": correct,
-            "corrected": corrected if errors else None,
-        },
-        "provider": stats.provider,
-    }
+    reply = " ".join(spoken)
+    _add_turn(identity, session_id, "ai", reply, None)
+    yield {"event": "done", "ai_text": reply, "provider": stats.provider, "model": stats.model,
+           "first_sentence_ms": first_ms, "total_ms": round((time.perf_counter() - t0) * 1000, 1)}
+
+
+async def learner_turn(identity: Identity, session_id: str, text: str, confidence: float | None) -> dict[str, Any]:
+    """Non-streaming variant (same pipeline), for simple clients and tests."""
+    result: dict[str, Any] = {}
+    async for ev in learner_turn_stream(identity, session_id, text, confidence):
+        if ev["event"] == "feedback":
+            result.update({k: ev[k] for k in ("goals", "goals_completed_now", "scene_complete", "feedback")})
+        elif ev["event"] == "done":
+            result.update({"ai_text": ev["ai_text"], "provider": ev["provider"],
+                           "first_sentence_ms": ev["first_sentence_ms"]})
+    return result
 
 
 def _clarity(confidences: list[float]) -> int | None:

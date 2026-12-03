@@ -1,7 +1,7 @@
 """Versioned prompt templates. Change a prompt -> bump the version -> run the eval set (tests/)."""
 from __future__ import annotations
 
-TUTOR_PROMPT_VERSION = "tutor_v1"
+TUTOR_PROMPT_VERSION = "tutor_v2"  # v2: episodic memory (past sessions) + welcome-back
 
 LANG_NAMES = {"de": "German", "en": "English", "fr": "French", "es": "Spanish", "ja": "Japanese", "it": "Italian"}
 
@@ -18,7 +18,7 @@ HOW YOU TEACH
 - Keep replies short: max ~120 words, one idea per reply, end with a small question or task for the learner.
 - When the learner writes in {target_language}, react to WHAT they said and correct HOW they said it.
 
-LEARNER MEMORY (what you know about this learner from past chats, speaking sessions and drills)
+LEARNER MEMORY (what you know about this learner from past chats, speaking sessions, tests and drills)
 {memory}
 Use it: watch for these patterns, briefly connect a new mistake to a known pattern ("this is the same
 'sein' rule as last time"), and praise when they get a weak pattern right.

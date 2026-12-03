@@ -16,6 +16,8 @@ Read in this order. Each document says where its feature lives in the code.
 | 09 | [Safety and governance](09-safety-and-governance.md) | AI, client |
 | 10 | [Client demo script](10-demo-script.md): a 10-minute walkthrough | Presenter |
 | 11 | [Roadmap](11-roadmap.md): from prototype to production | Everyone |
+| 12 | [Integration guide](12-integration-guide.md): web app, student app, staff app, backend proxy, deployment | **All teams** |
+| 13 | [Performance and scale](13-performance-and-scale.md): latency budget, measurements, scaling to thousands | AI + backend |
 | ADR | [Architecture decision records](adr/) | AI + backend |
 
 **Documentation rule for the team:** every new feature adds or updates a row in `01-feature-catalogue.md`, updates the

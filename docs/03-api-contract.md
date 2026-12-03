@@ -104,6 +104,30 @@ React Native: use `fetch` with a stream reader or `react-native-sse`.
 The app does speech-to-text and text-to-speech on the device (browser Web Speech API; on mobile use
 `expo-speech` for TTS and `@react-native-voice/voice` or `expo-speech-recognition` for STT) and sends text only.
 
+### Real-time memory, journey, history (v0.2)
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/v1/memory/{student_id}/stream` | **SSE**: `event: memory` on every memory change (any channel/device), heartbeat every 15 s |
+| GET | `/v1/memory/{student_id}/journey` | Chats, speaking sessions, tests, newest first |
+| GET | `/v1/conversations?tutor_id=&limit=` | Past conversations with title, message count, mistakes |
+
+Memory event example: `{"type":"error","category":"perfekt_sein","label":"Perfekt with 'sein'","channel":"speaking",
+"span":"habe gegangen","fix":"bin gegangen","mastery":0.38,"previous_mastery":0.5,"at":1796336585.3}`.
+Types: `error`, `correct`, `drill_correct`, `test_correct`.
+
+### Low-latency speaking (v0.2)
+`POST /v1/speaking/sessions/{id}/turns/stream`, body `{ text, confidence, interrupted }`, SSE events:
+`feedback` (corrections + goals, ~3 ms) → `sentence` × n (speak each immediately) → `done` (`ai_text`,
+`first_sentence_ms`, `total_ms`). Set `interrupted: true` when the learner talked over the AI.
+
+### Practice tests (v0.2)
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/v1/assessments` | Catalogue: adaptive test (from Error DNA), level checks, lesson tests |
+| POST | `/v1/assessments/start` | `{ kind: "adaptive" \| "lesson" \| "level", lesson?, level? }` → questions without answers |
+| POST | `/v1/assessments/attempts/{id}/submit` | `{ answers: { question_id: answer } }` → score, per-question feedback, mastery before/after |
+| GET | `/v1/assessments/history` | Past attempts |
+
 ### Admin and health
 | Method | Path | Purpose |
 |---|---|---|
