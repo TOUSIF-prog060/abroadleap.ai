@@ -227,9 +227,12 @@ async function sendMessage(text) {
           if (data.answer) ai.innerHTML = renderCites(data.answer);
           const foot = document.createElement("div"); foot.className = "msg-foot";
           foot.innerHTML = `${data.citations.map((c) => `<span class="chip">📖 ${c.ref}: ${esc(c.section.split(" > ").slice(-1)[0])}</span>`).join("")}
+            <span class="ai-label">AI-generated · may make mistakes</span>
             <span>${data.grounded ? "grounded in course notes" : "not from course notes"} · ${esc(data.provider)} · ${data.latency_ms} ms</span>
+            ${data.handover_offered ? `<button class="handover" title="Send this question to your teacher">🙋 Ask my teacher</button>` : ""}
             <button title="Helpful" data-v="1">👍</button><button title="Not helpful" data-v="-1">👎</button>`;
-          foot.querySelectorAll("button").forEach((b) => b.onclick = async () => {
+          foot.querySelector(".handover")?.addEventListener("click", () => $("#askTeacher").click());
+          foot.querySelectorAll("button[data-v]").forEach((b) => b.onclick = async () => {
             await api(`/v1/messages/${data.message_id}/feedback`, { method: "POST", body: JSON.stringify({ value: +b.dataset.v }) }).catch(() => {});
             toast("Thanks! Feedback helps us improve the tutor.");
           });

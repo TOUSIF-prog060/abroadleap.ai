@@ -69,5 +69,10 @@ class Settings:
 
     seed_demo_data: bool = _env("SEED_DEMO_DATA", "true").lower() == "true"
 
+    # Client rule AI-FR-07 / AI-AC-04: AI-generated questions must not reach students before a human approves them.
+    # Until the teacher review queue (Test Generator, TST-FR-13) exists, AI-written drills stay OFF; students get drills
+    # built from their own sentences + the curated (teacher-approved) bank only.
+    ai_generated_drills: bool = _env("AI_GENERATED_DRILLS", "false").lower() == "true"
+
 
 settings = Settings()

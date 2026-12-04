@@ -6,7 +6,7 @@ How the AI service plugs into the rest of LeapOS / AbroadLeap One. Owners: **bac
 ## 1. The shape of the integration
 
 ```
- Web app (Next.js)          Student app (Expo/RN)        Staff app (Expo/RN)
+ Web app (Next.js)          Student app (Flutter)        Staff panel (web, role areas)
         │                           │                            │
         └──────── HTTPS + user JWT ─┴────────────────────────────┘
                                     │
@@ -87,21 +87,22 @@ backend's own ids. To delete a student's AI data (GDPR/DPDP request), call the p
 SSE from a POST is not possible with the browser's `EventSource`; use `fetch` + `ReadableStream` (see
 `demo/app.js → sendMessage`) or `@microsoft/fetch-event-source`.
 
-## 4. Student mobile app (Expo / React Native)
+## 4. Student mobile app (Flutter, per the client's Master Blueprint)
 
 | Need | Library | How |
 |---|---|---|
-| Streaming chat (SSE over POST) | `react-native-sse` | `new EventSource(url, { method: 'POST', headers, body })`, listen to `meta`, `token`, `done` |
-| Speech-to-text (continuous, interim results, mic level) | `expo-speech-recognition` | `continuous: true, interimResults: true`, volume events drive the orb |
-| Text-to-speech | `expo-speech` | `Speech.speak(sentence, { language: 'de-DE', rate: 0.9, onDone })`, queue per `sentence` event |
-| Orb animation | `react-native-reanimated` + `@shopify/react-native-skia` | Same blob math as `demo/voice.js → Orb.draw` |
-| Live memory | `react-native-sse` on `/memory/{id}/stream` | Only while the Memory screen is open (battery) |
+| Streaming chat (SSE over POST) | `http` package (`client.send` + `stream.transform(utf8.decoder).transform(LineSplitter())`) | Parse `event:`/`data:` lines for `meta`, `token`, `done` |
+| Speech-to-text (continuous, partial results, sound level) | `speech_to_text` | `listen(partialResults: true, localeId: 'de_DE')`, `onSoundLevelChange` drives the orb |
+| Text-to-speech | `flutter_tts` | `setLanguage('de-DE')`, `setSpeechRate`, `awaitSpeakCompletion(true)`, queue per `sentence` event |
+| Orb animation | `CustomPainter` + `AnimationController` | Same blob math as `demo/voice.js → Orb.draw` |
+| Live memory | same SSE reader on `/memory/{id}/stream` | Only while the Memory screen is open (battery) |
 
 The conversation logic of `demo/voice.js` (states, endpointing, barge-in, nudges) is framework-independent: port
-the `VoiceConversation` class and swap the three browser APIs for the Expo ones. Endpointing thresholds stay the
+the `VoiceConversation` class to Dart and swap the three browser APIs for the Flutter packages above (validate on real
+low-end Android phones with Indian-accented German, as the client requires). Endpointing thresholds stay the
 same (`800 ms`, `1100 ms` for A1–A2).
 
-## 5. Staff mobile app
+## 5. Staff app / panels (Teacher, Counsellor, Admin are role areas of the one web app per the Master Blueprint)
 
 Teachers need three things on the phone: **escalation inbox** (`GET /escalations`, `POST /escalations/{id}/resolve`),
 **class insights** (`/memory/class-overview`), and a **student's memory** before a 1:1 (`/memory/{id}/profile`).

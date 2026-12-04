@@ -58,6 +58,8 @@ async def chat_sync(tutor_id: str, body: ChatRequest, identity: Identity = Depen
         "reply": "".join(text).strip(),
         "citations": done.get("citations", []),
         "grounded": done.get("grounded", meta.get("grounded")),
+        "handover_offered": done.get("handover_offered", False),
+        "ai_generated": True,
         "sources": meta.get("sources", []),
         "detected_errors": meta.get("detected_errors", []),
         "memory": done.get("memory", {}),

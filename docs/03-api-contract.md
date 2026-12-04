@@ -68,7 +68,7 @@ If something fails mid-stream: `event: error` with `{ "message": "…" }`.
 
 **Frontend tips:** show `detected_errors` as correction cards under the student's bubble as soon as `meta` arrives
 (before the reply finishes). Render `[S1]` in the text as a chip linked to `citations`.
-React Native: use `fetch` with a stream reader or `react-native-sse`.
+Flutter: use the `http` package with a streamed response and split lines (see doc 12).
 
 ### Tutors and knowledge (teacher)
 | Method | Path | Purpose |
@@ -102,7 +102,7 @@ React Native: use `fetch` with a stream reader or `react-native-sse`.
 | POST | `/v1/speaking/pronunciation-check` | `{ target, heard, confidence }` → word-level score |
 
 The app does speech-to-text and text-to-speech on the device (browser Web Speech API; on mobile use
-`expo-speech` for TTS and `@react-native-voice/voice` or `expo-speech-recognition` for STT) and sends text only.
+`flutter_tts` for TTS and `speech_to_text` for STT in the Flutter app) and sends text only.
 
 ### Real-time memory, journey, history (v0.2)
 | Method | Path | Purpose |

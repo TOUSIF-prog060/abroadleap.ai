@@ -18,6 +18,8 @@ Read in this order. Each document says where its feature lives in the code.
 | 11 | [Roadmap](11-roadmap.md): from prototype to production | Everyone |
 | 12 | [Integration guide](12-integration-guide.md): web app, student app, staff app, backend proxy, deployment | **All teams** |
 | 13 | [Performance and scale](13-performance-and-scale.md): latency budget, measurements, scaling to thousands | AI + backend |
+| 14 | [Client requirements traceability](14-requirements-traceability.md): every client AI requirement → status → next | Everyone |
+| ★ | [Client AI requirements (skill)](client-requirements/SKILL.md): source of truth distilled from the 5 client documents | **Read first** |
 | ADR | [Architecture decision records](adr/) | AI + backend |
 
 **Documentation rule for the team:** every new feature adds or updates a row in `01-feature-catalogue.md`, updates the

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.1] - 2026-12-04 · Client requirements alignment
+### Added
+- `docs/client-requirements/SKILL.md`: client AI requirements distilled from the 5 client documents (IDs, tiers,
+  red lines, API/entity names, conflicts). `docs/14-requirements-traceability.md`: status of every requirement.
+- Acceptance tests named after the client criteria AI-AC-01 to AI-AC-04 (incl. cross-tenant prompt-injection test).
+- `handover_offered` and `ai_generated` in chat responses; "AI-generated" label and handover button in the demo;
+  AI disclosure in the Speaking Room.
+### Changed
+- AI-written drills are off by default (`AI_GENERATED_DRILLS=false`): AI-FR-07 requires human approval first.
+- Integration guide follows the client's stack: Flutter mobile app, role-area web panels.
+
 ## [0.3.0] - 2026-12-04 · ChatGPT
 ### Changed
 - AI model provider is now **ChatGPT via the OpenAI API** (`OPENAI_MODEL`, default `gpt-4.1-mini`); embeddings use
