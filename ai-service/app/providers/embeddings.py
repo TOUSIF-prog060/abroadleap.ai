@@ -1,10 +1,8 @@
 """Embedding providers.
 
-* ollama            - e.g. `bge-m3` (multilingual, strong for German + English). Free, local.
-* openai_compatible - any OpenAI-style /embeddings endpoint.
-* offline           - hashed character n-gram vectors. No model download, no key, decent for
-                      keyword-ish matching; combined with BM25 in the retriever it works well
-                      enough for a demo on course notes.
+* openai  - OpenAI `text-embedding-3-small` (multilingual, strong for German + English). Default.
+* offline - hashed character n-gram vectors. No key needed; combined with BM25 in the retriever it works
+            well enough on course notes. Used automatically when no OpenAI key is set.
 
 Chunks store the `embed_model` they were created with; the retriever only compares vectors
 from the same model, and /v1/admin/reindex rebuilds them after a provider switch."""
@@ -79,34 +77,8 @@ class OfflineEmbeddings(EmbeddingProvider):
         return np.vstack([self._vector(t) for t in texts]) if texts else np.zeros((0, OFFLINE_DIM), np.float32)
 
 
-class OllamaEmbeddings(EmbeddingProvider):
-    name = "ollama"
-
-    def __init__(self, url: str, model: str):
-        self.url = url.rstrip("/")
-        self.model = model
-
-    async def health(self) -> bool:
-        try:
-            await self.embed(["ping"])
-            return True
-        except Exception:
-            return False
-
-    async def embed(self, texts: list[str]) -> np.ndarray:
-        out: list[list[float]] = []
-        async with httpx.AsyncClient(timeout=120) as client:
-            for i in range(0, len(texts), 32):
-                r = await client.post(f"{self.url}/api/embed", json={"model": self.model, "input": texts[i:i + 32]})
-                r.raise_for_status()
-                out.extend(r.json()["embeddings"])
-        arr = np.asarray(out, dtype=np.float32)
-        norms = np.linalg.norm(arr, axis=1, keepdims=True)
-        return arr / np.where(norms == 0, 1, norms)
-
-
-class OpenAICompatibleEmbeddings(EmbeddingProvider):
-    name = "openai_compatible"
+class OpenAIEmbeddings(EmbeddingProvider):
+    name = "openai"
 
     def __init__(self, base_url: str, api_key: str, model: str):
         self.base_url = base_url.rstrip("/")
@@ -143,12 +115,9 @@ async def resolve_embeddings() -> EmbeddingProvider:
     global _active
     choice = settings.embed_provider.lower()
     candidates: list[EmbeddingProvider] = []
-    if choice in ("auto", "ollama"):
-        candidates.append(OllamaEmbeddings(settings.ollama_url, settings.ollama_embed_model))
-    if choice in ("auto", "openai_compatible") and (settings.openai_api_key or choice == "openai_compatible"):
-        candidates.append(
-            OpenAICompatibleEmbeddings(settings.openai_base_url, settings.openai_api_key, settings.openai_embed_model)
-        )
+    if choice == "openai" and settings.openai_api_key:
+        candidates.append(OpenAIEmbeddings(settings.openai_base_url, settings.openai_api_key,
+                                           settings.openai_embed_model))
     for provider in candidates:
         if await provider.health():
             _active = provider

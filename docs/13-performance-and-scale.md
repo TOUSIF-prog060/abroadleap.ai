@@ -55,14 +55,15 @@ With a real model, model time dominates everything else by roughly 100×, so the
 | Caches | in-process dicts | Redis (memory brief, tutor→course map); in-process retrieval index stays (rebuild ≈ ms) |
 | Real-time memory events | in-process pub/sub | Redis Pub/Sub, channel `mem:{tenant}:{student}` (same `events.publish` API) |
 | Background work | asyncio task | Queue (Redis + arq/Celery): ingestion, LLM deep analysis, reports |
-| LLM serving | Ollama (1 GPU, low concurrency) | **vLLM** (continuous batching) on GPUs, or a hosted API; Ollama is for dev/demo only |
+| LLM serving | OpenAI API | OpenAI API with a higher usage tier (rate limits per minute), retries with backoff, per-tenant budgets |
 | Voice | Browser/device STT + TTS | Same (free, scales with users' devices); optional server voice later |
 
 **Capacity rule of thumb:** a speaking learner sends a turn about every 10–15 s, so 1,000 concurrent speakers
-generate about 70–100 model requests/s with short outputs (≤120 tokens). A single modern GPU running vLLM with a
-7–8B model handles roughly tens of such requests/s with batching. Plan 3–6 GPUs for 1,000 *concurrent* speakers, or use
-a hosted model, and **load-test before launch** (k6 or Locust against `/turns/stream`, watching p95 first-sentence latency).
-Concurrent ≠ registered: 10,000 students typically means a few hundred concurrent at peak.
+generate about 70–100 requests/s with short outputs (≤120 tokens). With the OpenAI API there are no GPUs to run; the limit
+is your account's **rate limits** (requests and tokens per minute), which rise with the usage tier. Check the limits for
+the chosen model, request a higher tier before launch, and **load-test** (k6 or Locust against `/turns/stream`,
+watching p95 first-sentence latency and HTTP 429s). Concurrent ≠ registered: 10,000 students typically means a few
+hundred concurrent at peak.
 
 **Open connections:** SSE streams are cheap (async, about 1 coroutine each). Uvicorn with `--workers N` and
 `--limit-concurrency` handles thousands per container; the LB idle timeout must exceed the 15 s heartbeat.

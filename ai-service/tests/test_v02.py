@@ -114,3 +114,17 @@ def test_index_cache_invalidates_on_upload(client):
                        files={"file": ("verkehr.md", md, "text/markdown")}).status_code == 201
     after = client.get(f"/v1/tutors/{TUTOR}/search?q=Zebrastreifen", headers=teacher).json()
     assert after["grounded"] and "Verkehr" in after["hits"][0]["section"]
+
+
+def test_openai_payload_for_fast_and_reasoning_models():
+    from app.providers.llm import LLMRequest, build_chat_payload
+    req = LLMRequest(messages=[{"role": "user", "content": "Hallo"}], task="tutor_reply", temperature=0.4, max_tokens=450)
+    fast = build_chat_payload("gpt-4.1-mini", req)
+    assert fast["temperature"] == 0.4 and fast["max_completion_tokens"] == 450 and "reasoning_effort" not in fast
+    reasoning = build_chat_payload("gpt-5-mini", req)
+    assert "temperature" not in reasoning and reasoning["reasoning_effort"] and reasoning["max_completion_tokens"] > 450
+
+
+def test_health_explains_offline_mode(client):
+    h = client.get("/v1/health").json()
+    assert h["llm"]["provider"] == "offline" and "note" in h

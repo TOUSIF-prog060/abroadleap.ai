@@ -28,8 +28,9 @@ main LMS/CRM backend (backend team) integrate with it through a documented REST 
    past conversations resume on any device.
 5. **Practice tests** (48 questions, 12 lessons) including an **adaptive test built from your Error DNA**; every answer
    updates the memory.
-6. **Free and local by default**: runs with **no API key**. It uses a local model through Ollama, falls back to a
-   deterministic offline mode, and uses the browser's built-in speech. Paid providers are a config switch.
+6. **Powered by ChatGPT (OpenAI API)**: tutor replies, roleplay characters, deeper mistake analysis and drills use
+   OpenAI models (`gpt-4.1-mini` by default); search uses OpenAI embeddings. Without a key the service still runs in a
+   deterministic offline mode (rules + templates), so a demo never breaks.
 
 ## Quick start (Windows)
 
@@ -37,8 +38,8 @@ main LMS/CRM backend (backend team) integrate with it through a documented REST 
 cd ai-service
 start.bat
 ```
-Then open http://localhost:8100/demo. For the live AI model, install [Ollama](https://ollama.com) and run
-`ollama pull qwen2.5:7b` and `ollama pull bge-m3`. Full steps: [docs/08-setup-and-run.md](docs/08-setup-and-run.md).
+Put your key in `ai-service/.env` (`OPENAI_API_KEY=sk-...`, copied from `.env.example`), then open
+http://localhost:8100/demo. The badge shows **ChatGPT · gpt-4.1-mini**. Full steps: [docs/08-setup-and-run.md](docs/08-setup-and-run.md).
 
 ## Team responsibilities
 

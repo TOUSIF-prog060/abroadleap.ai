@@ -58,7 +58,7 @@ Status: ✅ built in prototype · 🟡 partial · ⏳ planned
 ## E. Platform
 | ID | Feature | Status | Code |
 |---|---|---|---|
-| P1 | Provider gateway: Ollama / OpenAI-compatible / offline, auto-fallback | ✅ | `app/providers/llm.py` |
+| P1 | Provider gateway: OpenAI (ChatGPT) with offline fallback, reasoning-model support, background model | ✅ | `app/providers/llm.py` |
 | P2 | Usage metering per tenant/user/feature | ✅ | `usage_events`, `/v1/admin/usage` |
 | P3 | Tenant isolation on every query | ✅ | all repositories, tested |
 | P4 | Service-key auth for backend → AI calls | ✅ | `app/security.py` |

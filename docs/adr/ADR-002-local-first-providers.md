@@ -1,6 +1,6 @@
 # ADR-002 · Local-first AI providers, no API key required
 
-**Status:** accepted · 2026-12-04
+**Status:** superseded by ADR-007 (v0.3: ChatGPT via the OpenAI API) · 2026-12-04
 
 **Context.** The prototype must run without paid API keys, and the demo must never fail in front of the client.
 

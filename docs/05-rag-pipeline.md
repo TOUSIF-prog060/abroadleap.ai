@@ -23,7 +23,7 @@ Code: `ai-service/app/knowledge/`
 
 ## Grounding decision (`is_grounded`)
 Grounded if the best cosine ≥ threshold **or** the best BM25 ≥ `MIN_BM25` (1.5).
-Default cosine threshold: 0.26 for offline hash vectors, 0.45 for neural embeddings (bge-m3 / OpenAI).
+Default cosine threshold: 0.26 for offline hash vectors, 0.45 for neural embeddings (OpenAI).
 Override with `MIN_RELEVANCE` **after** calibrating on a golden question set.
 
 * Grounded → the tutor bases its answer on the sources and cites them.
@@ -38,8 +38,7 @@ so a hallucinated `[S9]` never reaches the student.
 | Provider | Model | Quality (DE+EN) | Cost |
 |---|---|---|---|
 | offline | hashed char n-grams | basic (keyword-like) | free, instant |
-| ollama | `bge-m3` | very good, multilingual | free, local |
-| openai_compatible | `text-embedding-3-small` | very good | paid |
+| openai (default) | `text-embedding-3-small` | very good, multilingual | paid (very cheap per document) |
 
 After switching providers: `POST /v1/admin/reindex/{tutor_id}`.
 

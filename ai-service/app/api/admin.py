@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from .. import __version__, db
 from ..knowledge import ingest
 from ..providers.embeddings import get_embedder, resolve_embeddings
+from ..providers import llm as llm_module
 from ..providers.llm import get_llm, resolve_llm
 from ..security import Identity, get_identity, require_staff
 
@@ -18,6 +19,7 @@ def _providers() -> dict:
         "llm": {"provider": llm.name, "model": llm.model},
         "embeddings": {"provider": emb.name, "model": emb.model},
         "mode": "offline (no AI model connected)" if llm.name == "offline" else "live model",
+        "note": llm_module.status_note,
     }
 
 
@@ -26,7 +28,7 @@ def health():
     return {"status": "ok", "service": "leaptutor-ai", "version": __version__, **_providers()}
 
 
-@router.post("/admin/providers/refresh", summary="Re-detect providers (e.g. after starting Ollama)")
+@router.post("/admin/providers/refresh", summary="Re-detect providers (e.g. after adding OPENAI_API_KEY)")
 async def refresh(identity: Identity = Depends(get_identity)):
     require_staff(identity)
     await resolve_llm()

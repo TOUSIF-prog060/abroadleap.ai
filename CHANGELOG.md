@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0] - 2026-12-04 · ChatGPT
+### Changed
+- AI model provider is now **ChatGPT via the OpenAI API** (`OPENAI_MODEL`, default `gpt-4.1-mini`); embeddings use
+  `text-embedding-3-small`. Ollama support and the Ollama Docker service were removed (ADR-007, supersedes ADR-002).
+- Reasoning models (`gpt-5*`, `o*`) handled automatically (`reasoning_effort`, `max_completion_tokens`).
+- Optional `OPENAI_MODEL_BACKGROUND` for mistake analysis and drill generation.
+- `/v1/health` → `note` explains why the service is offline (missing/invalid key, no quota, model not available).
+- Demo badge shows **ChatGPT · <model>**; setup, architecture, scale and integration docs updated.
+
 ## [0.2.0] - 2026-12-04 · Conversation, real-time memory, tests
 ### Added
 - **Voice orb** conversation mode: hands-free, on-device VAD + adaptive endpointing, audio-reactive orb with 5 states,

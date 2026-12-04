@@ -8,6 +8,9 @@ offline/Ollama/OpenAI-compatible providers, 35 tests, documentation.
 Voice orb with streaming + barge-in, real-time and episodic memory, conversation history, practice tests,
 expanded reference data (11 rules, 17 patterns, 48 questions, 8 scenarios, 18 lessons), performance layer, 59 tests.
 
+## v0.3 ✅
+Switched the AI model to ChatGPT via the OpenAI API (ADR-007); Ollama removed; offline fallback kept.
+
 ## Phase 1: Integration (2–3 weeks)
 * Backend proxy `/api/ai/*` with JWT → identity headers; `SERVICE_KEY` on.
 * Course enrolment enforcement (`X-Course-Ids`).

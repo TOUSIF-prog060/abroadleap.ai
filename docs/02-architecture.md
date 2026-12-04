@@ -21,13 +21,13 @@
                   │  knowledge/  parsing, chunking, ingestion, retrieval     │
                   │  memory/     taxonomy, rules, extractor, store, drills   │
                   │  speaking/   scenarios, roleplay engine, reports         │
-                  │  providers/  LLM + embedding gateway (local-first)       │
+                  │  providers/  LLM + embedding gateway (OpenAI + offline)  │
                   │  safety.py · security.py · db.py                         │
                   └──────┬──────────────────────────┬────────────────────────┘
                          │                          │
-                 SQLite (prototype)          Ollama (local, free)  ─or─  OpenAI-compatible API
-                 PostgreSQL+pgvector (prod)   offline rules/templates (always available)
-```
+                 SQLite (prototype)          OpenAI API (ChatGPT models + embeddings)
+                 PostgreSQL+pgvector (prod)   offline rules/templates (fallback, always available)
+                 ```
 
 **Why a separate service** (ADR-001): independent deploys and scaling (AI is the most expensive, slowest part), a clear
 ownership boundary for a 3-person team, and Python's AI ecosystem, while the main backend stays in its own stack.
@@ -51,17 +51,19 @@ POST /v1/tutors/{id}/chat
 13. background   LLM deep analysis adds mistakes rules can't see                 extractor.deep_analyse
 ```
 
-## Provider gateway (local-first, ADR-002)
+## Provider gateway (ChatGPT, ADR-007)
 
 | Provider | When | Key needed |
 |---|---|---|
-| `ollama` | Ollama running with `OLLAMA_MODEL` pulled | No |
-| `openai_compatible` | `OPENAI_API_KEY` or explicit `LLM_PROVIDER=openai_compatible` | Depends on host |
-| `offline` | Nothing else reachable, or a provider fails before the first token | No |
+| `openai` (default) | `OPENAI_API_KEY` set and the model is available to it | Yes |
+| `offline` | No key, invalid key, API unreachable, or a call fails before the first token | No |
 
-* `LLM_PROVIDER=auto` picks the first healthy provider at startup; `POST /v1/admin/providers/refresh` re-detects.
-* Every engine passes a deterministic **fallback** with its request, so the demo never shows an error screen.
-* Every call is metered in `usage_events` (tenant, user, feature, provider, tokens, latency, status).
+* At startup the service checks the key and model (`GET /models/{model}`); `/v1/health` → `note` explains any fallback.
+* Live tasks (tutor reply, speaking) use `OPENAI_MODEL`; background tasks (mistake analysis, drills) can use
+  `OPENAI_MODEL_BACKGROUND`.
+* Reasoning models (`gpt-5*`, `o*`) automatically get `reasoning_effort` instead of `temperature`.
+* Every engine passes a deterministic **fallback** with its request, so the product never shows an error screen.
+* Every call is metered in `usage_events` (tenant, user, feature, provider, model, tokens, latency, status).
 
 ## Key design rules
 1. **Tenant scope on every query.** No query runs without `tenant_id`. Tested in `tests/test_api.py::test_tenant_isolation`.
