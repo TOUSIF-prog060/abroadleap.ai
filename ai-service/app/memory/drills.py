@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from .. import db
+from ..config import settings
 from ..providers.llm import LLMRequest, complete_json, get_llm
 from . import store, taxonomy
 
@@ -99,8 +100,8 @@ async def generate(tenant_id: str, student_id: str, language: str = "de", n: int
                                    item.prompt, item.accept, item.hint, cat.rule))
             used_prompts.add(item.prompt)
             made += 1
-        # 3. LLM-generated
-        if made < per_skill and len(created) < n and get_llm().name != "offline":
+        # 3. LLM-generated: disabled by default (AI-FR-07: generated content stays draft until a human approves)
+        if made < per_skill and len(created) < n and get_llm().name != "offline" and settings.ai_generated_drills:
             example = skill["recent_examples"][0]["original"] if skill["recent_examples"] else cat.wrong
             data = await complete_json(LLMRequest(
                 messages=[{"role": "user", "content": DRILL_SYSTEM.format(

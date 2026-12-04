@@ -248,6 +248,8 @@ async def run_turn(
     yield {
         "event": "done", "message_id": msg_id, "conversation_id": conv["id"], "citations": citations,
         "answer": answer,  # final cleaned text: clients should replace the streamed text with it
+        "handover_offered": not grounded,  # AI-AC-02: no approved source -> offer "Ask my teacher"
+        "ai_generated": True,               # client rule: AI output is always labelled
         "grounded": grounded, "provider": stats.provider, "model": stats.model,
         "latency_ms": stats.latency_ms, "first_token_ms": stats.first_token_ms,
         "memory": {"errors": [e.as_dict() for e in errors], "correct": correct},

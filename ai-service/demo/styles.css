@@ -269,3 +269,6 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .score-big { font-size: 40px; font-weight: 800; color: var(--navy); }
 .mem-change { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 13.5px; }
 .mem-change .delta.up { color: var(--mint); font-weight: 700; } .mem-change .delta.down { color: var(--red); font-weight: 700; }
+
+.ai-label { background: #f0ebff; color: var(--violet); border-radius: 6px; padding: 1px 6px; font-weight: 600; }
+.msg-foot .handover { opacity: 1; background: #fff4e0; border: 1px solid #f4dfa6; border-radius: 8px; padding: 2px 8px; font-size: 12px; }

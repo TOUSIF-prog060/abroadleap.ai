@@ -60,8 +60,8 @@ Report ─► "Say it" ─► speech recognition ─► /pronunciation-check (wo
 Speech recognition: Chrome and Edge (desktop and Android). Firefox has none, and Safari support is partial. The UI
 falls back to typing. Note: Chrome's recognition processes audio on Google's servers, so mention this in the privacy notice.
 
-## Mobile apps (frontend team)
-Same API. Device STT: `expo-speech-recognition` or `@react-native-voice/voice`; TTS: `expo-speech` with `language: 'de-DE'`.
+## Mobile app (frontend team, Flutter)
+Same API. Flutter app (client's choice): STT `speech_to_text` (`localeId: 'de_DE'`), TTS `flutter_tts` (`setLanguage('de-DE')`).
 
 ## Production upgrade path (when budget allows)
 | Need | Upgrade |

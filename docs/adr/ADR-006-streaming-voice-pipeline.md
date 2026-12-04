@@ -15,5 +15,5 @@ interruptible) for thousands of users without paid speech APIs.
 4. A watchdog advances the speech queue if a browser never fires `onend`.
 
 **Consequences.** + About 1–2 s from end of speech to the reply with a real model; ~3 ms for feedback. + Same protocol
-for web and mobile (Expo speech libraries). − Echo on laptop speakers can trigger barge-in (mitigated: echo
+for web and mobile (Flutter speech packages). − Echo on laptop speakers can trigger barge-in (mitigated: echo
 cancellation, higher threshold, toggle, headphones advice). − Recognition quality depends on the browser/OS engine.
