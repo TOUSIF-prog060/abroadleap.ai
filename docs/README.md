@@ -12,7 +12,7 @@ Read in this order. Each document says where its feature lives in the code.
 | 05 | [RAG pipeline](05-rag-pipeline.md): ingestion, chunking, hybrid retrieval, grounding | AI |
 | 06 | [Learner Memory](06-learner-memory.md): signature feature design | AI, client |
 | 07 | [Speaking Room](07-speaking-room.md): voice roleplay design + production upgrade path | AI + frontend |
-| 08 | [Setup and run](08-setup-and-run.md): Windows/macOS steps, Ollama, config, tests | Everyone |
+| 08 | [Setup and run](08-setup-and-run.md): Windows/macOS steps, OpenAI key, model choice, cost, tests | Everyone |
 | 09 | [Safety and governance](09-safety-and-governance.md) | AI, client |
 | 10 | [Client demo script](10-demo-script.md): a 10-minute walkthrough | Presenter |
 | 11 | [Roadmap](11-roadmap.md): from prototype to production | Everyone |

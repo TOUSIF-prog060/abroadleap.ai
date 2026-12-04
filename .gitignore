@@ -5,3 +5,4 @@ __pycache__/
 ai-service/data/*.db*
 ai-service/.env
 .DS_Store
+.env

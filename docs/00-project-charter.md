@@ -23,7 +23,7 @@ client can use live.
 | API contract + demo UI to show the client | |
 
 ## Prototype constraints (agreed)
-* **No paid API keys required.** Runs on free local models (Ollama) or in deterministic offline mode.
+* **AI model: ChatGPT via the OpenAI API** (decision v0.3, ADR-007). Without a key it runs in deterministic offline mode.
 * First language pack: **German A1–B1** for Indian learners (GermanLeap pilot). Architecture is language-agnostic.
 * Voice uses the browser's built-in speech recognition and synthesis (free); a server-side voice stack is a production upgrade.
 
@@ -32,5 +32,5 @@ client can use live.
 2. A mistake in chat **or** in a voice conversation appears in the student's Learner Memory within the same turn.
 3. The student gets drills built from **their own past sentences**, and mastery visibly changes.
 4. A teacher can upload material, test retrieval, see class-wide weak patterns and answer escalated questions.
-5. Works fully offline with zero setup beyond Python; better answers when Ollama is running.
+5. Works with an OpenAI key in one `.env` line; still runs (offline mode) without one.
 6. All 59 automated tests pass (tenant isolation, permissions, grounding, memory, speaking, safety).

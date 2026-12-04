@@ -111,13 +111,13 @@ webhook from the AI service.
 ## 6. Environments and deployment
 
 ```
-docker compose up --build        # ai-service + Ollama (see docker-compose.yml in the repo root)
+docker compose up --build        # ai-service; needs OPENAI_API_KEY in .env (see docker-compose.yml)
 ```
 | Env | AI service | Model | Notes |
 |---|---|---|---|
-| Local dev | `start.bat` / `start.sh` | Ollama or offline | SQLite, seed data |
-| Staging | Docker, 1 container | Ollama on a GPU VM, or a hosted API | `SERVICE_KEY` on, `SEED_DEMO_DATA=false` |
-| Production | ≥2 containers behind the private LB | vLLM GPU server or hosted API | PostgreSQL + pgvector, Redis, see [13-performance-and-scale.md](13-performance-and-scale.md) |
+| Local dev | `start.bat` / `start.sh` | OpenAI (dev key) or offline | SQLite, seed data |
+| Staging | Docker, 1 container | OpenAI (separate project/key) | `SERVICE_KEY` on, `SEED_DEMO_DATA=false` |
+| Production | ≥2 containers behind the private LB | OpenAI (production key, budget limits) | PostgreSQL + pgvector, Redis, see [13-performance-and-scale.md](13-performance-and-scale.md) |
 
 ## 7. Integration checklist
 - [ ] Backend proxy with JWT → identity headers; streaming passthrough verified with `curl -N`

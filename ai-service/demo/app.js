@@ -68,9 +68,10 @@ async function loadHealth() {
     if (h.llm.provider === "offline") {
       b.textContent = "Offline mode · rules + course notes";
       b.className = "badge offline";
-      b.title = "No AI model connected. Start Ollama to enable the live model.";
+      b.title = h.note || "No AI model connected. Add OPENAI_API_KEY to ai-service/.env to enable ChatGPT.";
+      if (h.note) b.textContent = "Offline mode · add OpenAI key";
     } else {
-      b.textContent = `Live AI · ${h.llm.model}`;
+      b.textContent = `ChatGPT · ${h.llm.model}`;
       b.className = "badge live";
       b.title = `LLM: ${h.llm.provider} ${h.llm.model} | Embeddings: ${h.embeddings.provider} ${h.embeddings.model}`;
     }

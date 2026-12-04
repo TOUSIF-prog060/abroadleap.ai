@@ -3,9 +3,10 @@
 ## Requirements
 * Python 3.10+ (3.11/3.12 recommended)
 * Chrome or Edge for the voice demo
-* Optional, for the live AI model: [Ollama](https://ollama.com) (free). 8 GB RAM minimum; a GPU makes it fast.
+* An **OpenAI API key** (platform.openai.com → API keys) with some credit. Without a key, everything still runs in
+  offline mode (rules + templates).
 
-## 1. Start in offline mode (2 minutes)
+## 1. Start (2 minutes)
 **Windows:** double-click `ai-service\start.bat`, or:
 ```bat
 cd ai-service
@@ -17,28 +18,34 @@ python -m uvicorn app.main:app --port 8100
 ```
 **macOS/Linux:** `cd ai-service && ./start.sh`
 
-Open **http://localhost:8100/demo**. The badge top-right shows *Offline mode*. Everything works: grounded answers with
-citations, mistake detection, Learner Memory, drills, speaking roleplays and reports. Replies are template-based.
-
-## 2. Turn on the live AI model (free, local)
-```bash
-# after installing Ollama
-ollama pull qwen2.5:7b      # tutor model (~4.7 GB). Smaller PC: qwen2.5:3b
-ollama pull bge-m3          # multilingual embeddings (~1.2 GB)
+## 2. Connect ChatGPT
+Open `ai-service/.env` (created from `.env.example`) and set:
 ```
-Restart the service (or call `POST /v1/admin/providers/refresh` as a teacher). The badge shows **Live AI · qwen2.5:7b**.
-Because the embedding model changed, re-index once:
-```bash
-curl -X POST http://localhost:8100/v1/admin/reindex/tut_demo_german -H "X-Tenant-Id: germanleap" -H "X-User-Id: tch_anna" -H "X-User-Role: teacher"
+OPENAI_API_KEY=sk-...your key...
+OPENAI_MODEL=gpt-4.1-mini
 ```
-(or delete `ai-service/data/leaptutor.db` and restart, which re-seeds with the new embeddings).
+Restart the service. The badge top-right shows **ChatGPT · gpt-4.1-mini**, and `/v1/health` shows `"provider": "openai"`.
+If the key is wrong, has no credit, or the model isn't available to it, the service runs offline and `/v1/health` →
+`note` says why.
 
-Any Ollama chat model works. Set `OLLAMA_MODEL` in `.env`. Pick a multilingual instruct model; test German quality
-with the demo script before showing the client.
+Because the embedding model changed (offline → OpenAI), delete `ai-service/data/leaptutor.db` once and restart; it
+re-seeds with OpenAI embeddings. (Or call `POST /v1/admin/reindex/tut_demo_german` as a teacher.)
 
-## 3. Optional: hosted model
-Set in `.env`: `LLM_PROVIDER=openai_compatible`, `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`.
-Works with OpenAI, Groq, OpenRouter, Together, or a local LM Studio / vLLM server.
+**Choosing a model** (`OPENAI_MODEL`):
+| Model | Use when |
+|---|---|
+| `gpt-4.1-mini` (default) | Best balance for a live tutor and voice: fast first word, good German, low cost |
+| `gpt-4.1` | Higher quality answers, higher cost |
+| `gpt-5-mini` / `gpt-5` | Reasoning models: stronger analysis but slower first word; set `OPENAI_REASONING_EFFORT=minimal` or `low` |
+Optionally set `OPENAI_MODEL_BACKGROUND` to a different model for background jobs (mistake analysis, drills).
+Check OpenAI's model list and prices before choosing; names and prices change.
+
+**Never commit `.env`.** It's in `.gitignore`. Share keys with teammates through a password manager, not chat or git.
+
+## 3. Cost control
+Each tutor message is one model call (plus one small background call for mistake analysis); speaking turns are short
+(≤120 output tokens). Rules, tests and drills need no model call. Track usage in **Class Insights → AI usage** or
+`GET /v1/admin/usage`, set a monthly budget limit in the OpenAI dashboard, and use `STUDENT_DAILY_MESSAGE_LIMIT`.
 
 ## 4. Demo accounts (seeded)
 | Identity | Role | Notes |
@@ -57,13 +64,13 @@ python -m pytest -q          # 59 tests: rules golden set, tenant isolation, per
 ```
 
 ## 6. Configuration reference
-See `ai-service/.env.example`. Main settings: `LLM_PROVIDER`, `OLLAMA_MODEL`, `EMBED_PROVIDER`, `SERVICE_KEY`,
+See `ai-service/.env.example`. Main settings: `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_MODEL_BACKGROUND`, `EMBED_PROVIDER`, `SERVICE_KEY`,
 `MIN_RELEVANCE`, `STUDENT_DAILY_MESSAGE_LIMIT`, `DB_PATH`, `SEED_DEMO_DATA`.
 
 ## 7. Troubleshooting
 | Symptom | Fix |
 |---|---|
-| Badge says Offline although Ollama runs | `ollama list` must show the exact `OLLAMA_MODEL`; then refresh providers |
+| Badge says Offline although a key is set | Open `/v1/health` → `note` (invalid key, no credit/quota, model not available); fix `.env`, restart |
 | Orb doesn't hear me | Use Chrome/Edge, allow microphone; the page must be `localhost` or HTTPS |
 | AI interrupts itself | Laptop speakers feed back into the mic: use headphones or untick *Interrupt the AI by talking* |
 | Old database after update | Delete `ai-service/data/leaptutor.db` to get the new v0.2 seed data |

@@ -1,8 +1,8 @@
 # 10 · Client demo script (about 12 minutes)
 
 **Before the meeting:** delete `ai-service/data/leaptutor.db` for fresh seed data, start the service, open
-http://localhost:8100/demo in **Chrome**, allow the microphone, **use headphones**, check the badge (Live AI if Ollama
-runs; offline also works). Open a **second tab** with the same URL for step 5.
+http://localhost:8100/demo in **Chrome**, allow the microphone, **use headphones**, check the badge shows **ChatGPT · gpt-4.1-mini** (offline
+also works). Open a **second tab** with the same URL for step 5.
 
 ## 1. The problem (30 s)
 "LMS platforms deliver content. Their AI chatbots answer questions and forget the student. Our tutor **remembers how
@@ -46,5 +46,5 @@ changed his memory** (e.g. Perfekt 24% → 31%).
 3. **Class Insights**: "verb position and Perfekt hurt 3 students each: tomorrow's lesson."
 
 ## 9. Close (30 s)
-"Runs on free local AI, streams in about a second, plugs into the web and both mobile apps through one documented API,
+"Runs on ChatGPT, streams in about a second, keeps the institute's data in its own service, plugs into the web and both mobile apps through one documented API,
 and the same memory works for IELTS English or any language pack next."

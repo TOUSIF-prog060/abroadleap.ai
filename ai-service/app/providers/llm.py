@@ -1,11 +1,11 @@
-"""LLM provider abstraction (the "AI gateway" of the prototype).
+"""LLM provider abstraction (the "AI gateway").
 
 Providers
 ---------
-* ollama            - free local models (default when Ollama is running). No API key.
-* openai_compatible - any OpenAI-style endpoint: OpenAI, Groq, OpenRouter, LM Studio, vLLM.
-* offline           - deterministic, rule/template based. Works with zero setup so the demo
-                      never breaks. Every engine supplies an offline fallback for its task.
+* openai  - OpenAI API (ChatGPT models). Needs OPENAI_API_KEY. Default.
+* offline - deterministic, rule/template based. Used automatically when no key is set or the API is
+            unreachable, so the product never shows an error screen. Every engine supplies an offline
+            fallback for its task.
 
 All engines talk to `get_llm()` only, so swapping providers never touches tutor code."""
 from __future__ import annotations
@@ -77,83 +77,70 @@ class OfflineProvider(LLMProvider):
                 await asyncio.sleep(self.delay_s)
 
 
-class OllamaProvider(LLMProvider):
-    name = "ollama"
-
-    def __init__(self, url: str, model: str):
-        self.url = url.rstrip("/")
-        self.model = model
-
-    async def health(self) -> bool:
-        try:
-            async with httpx.AsyncClient(timeout=3) as client:
-                r = await client.get(f"{self.url}/api/tags")
-                r.raise_for_status()
-                names = {m.get("name", "") for m in r.json().get("models", [])}
-                base = self.model.split(":")[0]
-                return any(n == self.model or n.split(":")[0] == base for n in names)
-        except Exception:
-            return False
-
-    async def stream(self, req: LLMRequest, stats: StreamStats) -> AsyncIterator[str]:
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": req.messages,
-            "stream": True,
-            "options": {"temperature": req.temperature, "num_predict": req.max_tokens},
-        }
-        if req.json_mode:
-            payload["format"] = "json"
-        async with httpx.AsyncClient(timeout=settings.llm_timeout_s) as client:
-            async with client.stream("POST", f"{self.url}/api/chat", json=payload) as r:
-                r.raise_for_status()
-                async for line in r.aiter_lines():
-                    if not line.strip():
-                        continue
-                    data = json.loads(line)
-                    piece = data.get("message", {}).get("content", "")
-                    if piece:
-                        yield piece
-                    if data.get("done"):
-                        stats.input_tokens = data.get("prompt_eval_count", 0) or 0
-                        stats.output_tokens = data.get("eval_count", 0) or 0
+REASONING_PREFIXES = ("gpt-5", "o1", "o3", "o4")
 
 
-class OpenAICompatibleProvider(LLMProvider):
-    name = "openai_compatible"
+def is_reasoning_model(model: str) -> bool:
+    return model.lower().startswith(REASONING_PREFIXES)
 
-    def __init__(self, base_url: str, api_key: str, model: str):
+
+def build_chat_payload(model: str, req: "LLMRequest") -> dict[str, Any]:
+    """Chat Completions body. Reasoning models reject `temperature` and spend hidden tokens on thinking,
+    so they get `reasoning_effort` and a larger completion budget instead."""
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": req.messages,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+    if is_reasoning_model(model):
+        payload["reasoning_effort"] = settings.reasoning_effort
+        payload["max_completion_tokens"] = req.max_tokens + 1500
+    else:
+        payload["temperature"] = req.temperature
+        payload["max_completion_tokens"] = req.max_tokens
+    if req.json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    return payload
+
+
+class OpenAIProvider(LLMProvider):
+    name = "openai"
+
+    def __init__(self, base_url: str, api_key: str, model: str, background_model: str = ""):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
+        self.background_model = background_model or model
+        self.last_error = ""
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
 
     async def health(self) -> bool:
+        """Checks the key works AND the configured model is available to it."""
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
-                r = await client.get(f"{self.base_url}/models", headers=self._headers())
-                return r.status_code == 200
-        except Exception:
-            return False
+            async with httpx.AsyncClient(timeout=8) as client:
+                r = await client.get(f"{self.base_url}/models/{self.model}", headers=self._headers())
+            if r.status_code == 200:
+                return True
+            self.last_error = {401: "invalid OPENAI_API_KEY", 404: f"model '{self.model}' not available to this key",
+                               429: "quota/rate limit reached"}.get(r.status_code, f"HTTP {r.status_code}")
+        except Exception as exc:
+            self.last_error = f"cannot reach OpenAI ({type(exc).__name__})"
+        return False
 
     async def stream(self, req: LLMRequest, stats: StreamStats) -> AsyncIterator[str]:
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": req.messages,
-            "stream": True,
-            "temperature": req.temperature,
-            "max_tokens": req.max_tokens,
-            "stream_options": {"include_usage": True},
-        }
-        if req.json_mode:
-            payload["response_format"] = {"type": "json_object"}
+        model = self.background_model if req.task in BACKGROUND_TASKS else self.model
+        stats.model = model
+        payload = build_chat_payload(model, req)
         async with httpx.AsyncClient(timeout=settings.llm_timeout_s) as client:
             async with client.stream(
                 "POST", f"{self.base_url}/chat/completions", json=payload, headers=self._headers()
             ) as r:
-                r.raise_for_status()
+                if r.status_code >= 400:
+                    body = (await r.aread()).decode("utf-8", "replace")[:300]
+                    raise RuntimeError(f"OpenAI HTTP {r.status_code}: {body}")
                 async for line in r.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -174,27 +161,30 @@ class OpenAICompatibleProvider(LLMProvider):
 # Gateway: provider selection, fallback to offline, usage metering
 # ---------------------------------------------------------------------------
 
+BACKGROUND_TASKS = {"extract_errors", "generate_drills"}
+
 _active: LLMProvider = OfflineProvider()
 _offline = OfflineProvider()
+status_note = ""  # why we are offline (shown in /v1/health)
 
 
 async def resolve_llm() -> LLMProvider:
     """Pick the provider at startup (and on /v1/admin/providers/refresh)."""
-    global _active
+    global _active, status_note
     choice = settings.llm_provider.lower()
-    candidates: list[LLMProvider] = []
-    if choice in ("auto", "ollama"):
-        candidates.append(OllamaProvider(settings.ollama_url, settings.ollama_model))
-    if choice in ("auto", "openai_compatible") and (settings.openai_api_key or choice == "openai_compatible"):
-        candidates.append(
-            OpenAICompatibleProvider(settings.openai_base_url, settings.openai_api_key, settings.openai_model)
-        )
-    for provider in candidates:
-        if await provider.health():
-            _active = provider
-            log.info("LLM provider: %s (%s)", provider.name, provider.model)
-            return _active
-        log.warning("LLM provider %s (%s) not reachable", provider.name, provider.model)
+    status_note = ""
+    if choice == "openai":
+        if not settings.openai_api_key:
+            status_note = "OPENAI_API_KEY is not set: running offline (rules + templates)"
+        else:
+            provider = OpenAIProvider(settings.openai_base_url, settings.openai_api_key, settings.openai_model,
+                                      settings.openai_model_background)
+            if await provider.health():
+                _active = provider
+                log.info("LLM provider: openai (%s)", provider.model)
+                return _active
+            status_note = f"OpenAI not usable ({provider.last_error}): running offline"
+        log.warning(status_note)
     _active = _offline
     log.info("LLM provider: offline (rules + templates)")
     return _active

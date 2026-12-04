@@ -55,13 +55,13 @@ Permission rules enforced by the AI service:
 event: meta
 data: {"conversation_id":"conv_…","grounded":true,"sources":[{"ref":"S1","section":"…","score":0.03,…}],
        "detected_errors":[{"category":"perfekt_sein","span":"habe nach Berlin gefahren","fix":"bin nach Berlin gefahren",
-       "explanation":"…","label":"Perfekt with 'sein'"}],"memory_focus":["perfekt_sein"],"provider":"ollama"}
+       "explanation":"…","label":"Perfekt with 'sein'"}],"memory_focus":["perfekt_sein"],"provider":"openai"}
 
 event: token
 data: {"text":"Good try! "}            ← many of these; append in order
 
 event: done
-data: {"message_id":"msg_…","citations":[…],"grounded":true,"provider":"ollama","model":"qwen2.5:7b",
+data: {"message_id":"msg_…","citations":[…],"grounded":true,"provider":"openai","model":"gpt-4.1-mini",
        "latency_ms":2140,"first_token_ms":610,"memory":{"errors":[…],"correct":[]}}
 ```
 If something fails mid-stream: `event: error` with `{ "message": "…" }`.
@@ -132,7 +132,7 @@ Types: `error`, `correct`, `drill_correct`, `test_correct`.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/v1/health` | Status + active providers (no auth) |
-| POST | `/v1/admin/providers/refresh` | Re-detect Ollama / API provider |
+| POST | `/v1/admin/providers/refresh` | Re-check the OpenAI key/model (e.g. after changing `.env`) |
 | POST | `/v1/admin/reindex/{tutor_id}` | Re-embed after switching embedding model |
 | GET | `/v1/admin/usage?days=30` | Calls, tokens, latency by feature/provider |
 

@@ -30,20 +30,22 @@ def _env(name: str, default: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    # --- LLM ---------------------------------------------------------------
-    # auto | ollama | openai_compatible | offline
-    llm_provider: str = _env("LLM_PROVIDER", "auto")
-    ollama_url: str = _env("OLLAMA_URL", "http://localhost:11434")
-    ollama_model: str = _env("OLLAMA_MODEL", "qwen2.5:7b")
-    openai_base_url: str = _env("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    # --- LLM: OpenAI (ChatGPT models) ----------------------------------------
+    # openai = use the OpenAI API (needs OPENAI_API_KEY); offline = rules + templates, no AI model.
+    # If the key is missing or the API is unreachable, the service falls back to offline so it never breaks.
+    llm_provider: str = _env("LLM_PROVIDER", "openai")
     openai_api_key: str = _env("OPENAI_API_KEY", "")
-    openai_model: str = _env("OPENAI_MODEL", "gpt-4o-mini")
-    llm_timeout_s: float = float(_env("LLM_TIMEOUT_S", "120"))
+    openai_base_url: str = _env("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    # Fast, non-reasoning model = quick first word for voice. Reasoning models (gpt-5*, o*) also work.
+    openai_model: str = _env("OPENAI_MODEL", "gpt-4.1-mini")
+    # Optional cheaper/faster model for background jobs (error analysis, drills). Empty = same as OPENAI_MODEL.
+    openai_model_background: str = _env("OPENAI_MODEL_BACKGROUND", "")
+    reasoning_effort: str = _env("OPENAI_REASONING_EFFORT", "low")  # only sent to reasoning models
+    llm_timeout_s: float = float(_env("LLM_TIMEOUT_S", "60"))
 
-    # --- Embeddings --------------------------------------------------------
-    # auto | ollama | openai_compatible | offline
-    embed_provider: str = _env("EMBED_PROVIDER", "auto")
-    ollama_embed_model: str = _env("OLLAMA_EMBED_MODEL", "bge-m3")
+    # --- Embeddings (meaning-based search over course material) -------------
+    # openai | offline
+    embed_provider: str = _env("EMBED_PROVIDER", "openai")
     openai_embed_model: str = _env("OPENAI_EMBED_MODEL", "text-embedding-3-small")
 
     # --- Storage -----------------------------------------------------------
