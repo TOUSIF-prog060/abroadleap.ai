@@ -71,6 +71,19 @@ Student: "Guten Morgen"   ->   Teacher: "Perfect, Guten Morgen sounded right! ..
   is caught; a slight accent is not. Phoneme-level scoring needs a pronunciation-assessment service (see below).
 * **Loading books:** put files in `ai-service/books/`, run `scripts/ingest_books.py` (see `books/README.md`).
 
+## Listening and corrections (v0.5)
+- **What it compares:** the target phrase against up to 5 recognition hypotheses from the browser; the best one wins.
+- **Noise it forgives:** split or joined words ("Ent schuldigung"), digits, missing umlauts, extra words, and spellings
+  that sound the same in German (Kölner Phonetik: "Kaffe" = "Kaffee").
+- **Mistakes it catches:** a word heard with a different sound ("hello" for "Hallo", "ish" for "ich", "coffee" for
+  "Kaffee", "dank" for "Danke"). Each gets a diagnosis: which sound, what was heard, one tip.
+- **How the teacher corrects:** what it heard, the right word, the tip, the word alone, then the whole phrase again
+  (max 3 tries). A correct answer with a slightly off sound gets one short polish.
+- **Turn-taking:** reply parts are queued together (no gaps), the turn passes back with a chime the moment speech
+  ends, and the learner's turn ends 0.65 s after they stop talking (0.25 s once the practice phrase is complete).
+- **Limit:** browser recognition gives words, not sounds, so subtle accent is not judged. For phoneme-level scoring
+  later: Azure Pronunciation Assessment or a wav2vec2 phoneme model behind the same `pronounce.check()` interface.
+
 ## Scenarios (prototype)
 | id | Level | Situation | Goals |
 |---|---|---|---|

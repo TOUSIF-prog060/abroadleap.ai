@@ -26,7 +26,7 @@ def start(body: SpeakingStart, identity: Identity = Depends(get_identity)):
 
 @router.post("/sessions/{session_id}/turns", summary="Send the learner's transcribed turn, get the AI reply")
 async def turn(session_id: str, body: SpeakingTurn, identity: Identity = Depends(get_identity)):
-    return await engine.learner_turn(identity, session_id, body.text, body.confidence)
+    return await engine.learner_turn(identity, session_id, body.text, body.confidence, body.alternatives)
 
 
 @router.post(
@@ -36,7 +36,8 @@ async def turn(session_id: str, body: SpeakingTurn, identity: Identity = Depends
                 "`done` (full text + latency). Start text-to-speech on the first `sentence` event.",
 )
 async def turn_stream(session_id: str, body: SpeakingTurn, identity: Identity = Depends(get_identity)):
-    gen = engine.learner_turn_stream(identity, session_id, body.text, body.confidence, body.interrupted)
+    gen = engine.learner_turn_stream(identity, session_id, body.text, body.confidence, body.interrupted,
+                                     body.alternatives)
     first = await gen.__anext__()  # raise 404/409 as real HTTP errors before streaming starts
 
     async def stream():
@@ -59,4 +60,4 @@ def end(session_id: str, identity: Identity = Depends(get_identity)):
 
 @router.post("/pronunciation-check", summary="Compare a target sentence with what speech recognition heard")
 def pronunciation(body: PronunciationCheck, identity: Identity = Depends(get_identity)):
-    return engine.pronunciation_check(body.target, body.heard, body.confidence)
+    return engine.pronunciation_check(body.target, body.heard, body.confidence, body.alternatives)

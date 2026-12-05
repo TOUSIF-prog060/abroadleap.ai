@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.5.0] - 2026-12-06 · Better listening, real corrections, faster turns
+### Added
+- `speaking/pronounce.py`: pronunciation engine. Word alignment that tolerates split/joined words, digits, umlaut
+  spelling and extra words; German phonetic matching (Kölner Phonetik) so recogniser spelling noise is not a mistake;
+  per-word status `ok` / `close` / `missed`; sound diagnosis (ch as sh/k, ü, ö, ä, ei/ie, w, z, sp/st, r, vowels,
+  dropped final -e) with a spoken tip.
+- Correction layer: the teacher says what it heard ("I heard ish, but it should be Ich"), gives the sound tip, says
+  the word alone, then asks for the whole phrase again. A correct answer with one off sound gets a short polish.
+- Up to 5 recognition alternatives per turn (`alternatives` on the turn and pronunciation-check endpoints); the
+  check keeps the hearing closest to the target, the offline teacher tries them for questions too.
+- Recognition hint: the practice phrase is passed to the browser (`SpeechRecognitionPhrase`) where supported.
+- Saying the last phrase again unprompted is recognised and praised.
+### Changed
+- First try must be fully right (a wrong sound is corrected); from the second try one slip in 4+ words still passes.
+### Performance
+- Turn hand-off: all parts of a reply are queued in the speech engine at once, so there is no gap between English
+  and German parts and listening starts the moment the AI stops (a soft chime marks "your turn").
+- End of the learner's turn is timed by the on-device voice detector instead of the recogniser's late final result:
+  0.65 s for questions, 0.25 s once the whole practice phrase has been heard (was 0.8 s / 1.0 s plus ~0.5 s).
+
 ## [0.4.2] - 2026-12-06 · Smarter offline teacher
 ### Added
 - `speaking/phrasebook.json`: 123 everyday phrases (greetings, café, shopping, travel, directions, doctor, work and

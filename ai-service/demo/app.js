@@ -384,10 +384,13 @@ async function startSession(id) {
         const p = d.pronunciation;
         if (p && !p.off_topic) {   // teacher mode: result of the repeat-after-me attempt
           const f = document.createElement("div"); f.className = `turn-fix pron ${p.passed ? "ok" : ""}`;
-          f.innerHTML = p.passed
+          const cls = (w) => (w.status || (w.ok ? "ok" : "missed")) === "ok" ? "w-ok" : w.status === "close" ? "w-close" : "w-bad";
+          const fix = (p.corrections || [])[0];
+          const fixLine = fix ? `<br>🔧 <b>${esc(fix.word)}</b>${fix.heard ? ` (you said “${esc(fix.heard)}”)` : ""}: ${esc(fix.tip)}` : "";
+          f.innerHTML = (p.passed
             ? `✅ <b>${esc(p.target)}</b>: well said!`
-            : `🗣️ Target: <b>${esc(p.target)}</b> · I heard: “${esc(p.heard)}”<br>${p.words.map((w) => `<span class="${w.ok ? "w-ok" : "w-bad"}">${esc(w.word)}</span>`).join(" ")}
-               <span class="muted"> · try ${p.attempt} of ${p.max_attempts}</span>`;
+            : `🗣️ Target: <b>${esc(p.target)}</b> · I heard: “${esc(p.heard)}”<br>${p.words.map((w) => `<span class="${cls(w)}">${esc(w.word)}</span>`).join(" ")}
+               <span class="muted"> · try ${p.attempt} of ${p.max_attempts}</span>`) + fixLine;
           $("#turns").appendChild(f);
         }
         if (d.sources?.length) {

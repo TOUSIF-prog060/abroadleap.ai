@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import pronounce
 from .teacher import Attempt
 
 
@@ -163,6 +164,7 @@ WHO_RE = re.compile(r"\b(who are you|what is your name|are you (a )?(human|robot
 HELP_RE = re.compile(r"\b(what can you do|how does this work|what should i (say|do|ask)|what can i ask)\b")
 FINE_RE = re.compile(r"^(i am|i feel) (fine|good|great|okay|ok|well|very well)\b")
 
+GOOD = ["Good!", "Nice!", "Well done!", "That works!"]
 PRAISE = ["Perfect!", "Very good!", "Excellent, that sounded natural!", "Great job!", "Spot on!", "Lovely!"]
 YOUR_TURN = ["Now you try:", "Your turn, say it after me:", "Now you say it:"]
 TOPICS = ["ordering food in a café", "shopping for clothes", "buying a train ticket", "asking for directions",
@@ -192,19 +194,42 @@ def _offer_next(p: Phrase | None, state: dict[str, Any]) -> str:
 
 
 def _attempt_reply(a: Attempt, state: dict[str, Any]) -> str:
+    """Correction layer: say what was heard, which sound to fix and how, model the word alone, then the phrase."""
     p = BY_DE.get(_norm(a.target))
+    fix = a.corrections[0] if a.corrections else None
+    word = _display(a.target, fix["word"] if fix else (a.missed[0] if a.missed else a.target))
+    tip = _sentence(fix["tip"] if fix else sound_tip(word))
     if a.passed:
         said = a.target.rstrip("?!.")
+        if fix:   # right, but one sound can be better: a teacher still polishes it
+            return (f"{_pick(GOOD, state)} I understood <de>{said}</de>. One small thing: {tip[:1].lower() + tip[1:]} "
+                    f"Listen: <de>{word}</de>. {_offer_next(p, state)}")
         return f"{_pick(PRAISE, state)} You said <de>{said}</de> clearly. {_offer_next(p, state)}"
-    word = a.missed[0] if a.missed else a.target
     if a.gave_up:
         state["offer"] = None
         return (f"That one is tricky, and that's completely normal. Listen once more: <de>{a.target}</de>{_end(a.target)} "
                 "We'll come back to it later. What would you like to learn now?")
+    heard = fix["heard"] if fix else ""
+    said = (f'I heard "{heard}", but it should be <de>{word}</de>.' if heard and _norm(heard) != _norm(word)
+            else f"I didn't quite catch <de>{word}</de>.")
     if a.number == 1:
-        return (f"Almost! I didn't quite catch <de>{word}</de>. Tip: {sound_tip(word)} "
-                f"Listen and try again: <practice>{a.target}</practice>")
-    return f"Close! Focus on <de>{word}</de>: {sound_tip(word)} One more time: <practice>{a.target}</practice>"
+        return (f"Almost! {said} {tip} Listen: <de>{word}</de>. "
+                f"{'Now the whole phrase' if len(a.target.split()) > 1 else 'Now you'}: <practice>{a.target}</practice>")
+    return (f"Closer! Let's take it slowly. Just this word first: <de>{word}</de>. {tip} "
+            f"{'Now all together' if len(a.target.split()) > 1 else 'Now you'}: <practice>{a.target}</practice>")
+
+
+def _display(target: str, word: str) -> str:
+    """The word as written in the target phrase (with its capital letters and umlauts)."""
+    for w in re.findall(r"[A-Za-zÄÖÜäöüß]+", target):
+        if w.lower() == word.lower():
+            return w
+    return word
+
+
+def _sentence(tip: str) -> str:
+    tip = tip.strip().rstrip(".")
+    return tip[:1].upper() + tip[1:] + "."
 
 
 def reply(text: str, attempt: Attempt | None, state: dict[str, Any]) -> str:
@@ -225,6 +250,14 @@ def reply(text: str, attempt: Attempt | None, state: dict[str, Any]) -> str:
         if NO_RE.search(t):
             state["offer"] = None
             return "No problem. What would you like to learn instead?"
+    # the learner says the last phrase again on their own: that's practice, praise it
+    if not asking and state.get("last") and len(words) <= 8:
+        chk = pronounce.check(state["last"], text, None)
+        if chk["word_accuracy"] >= 85:
+            nxt = BY_ID.get(state.get("offer") or "")
+            more = (f'Shall I teach you how to say "{nxt.en[0]}"? Just say yes.' if nxt
+                    else "What would you like to learn next?")
+            return f"Yes, exactly: <de>{state['last']}</de>{_end(state['last'])} You've got it. {more}"
     # "again", "slower", "what?"
     if not asking and state.get("last") and REPEAT_RE.search(t):
         return f"Of course. Listen carefully, nice and slow: <practice>{state['last']}</practice>"
