@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.4.2] - 2026-12-06 · Smarter offline teacher
+### Added
+- `speaking/phrasebook.json`: 123 everyday phrases (greetings, café, shopping, travel, directions, doctor, work and
+  Ausbildung, feelings, time) with an English explanation of when to use each, pronunciation tips and follow-ups.
+- `speaking/offline_teacher.py`: conversational offline teacher. Small talk (hello, how are you, thanks, bye, "this is
+  hard", "who are you"), "again/slower", "what does X mean?", offers the natural next phrase ("say yes"), fuzzy and
+  word-weighted matching that copes with garbled speech recognition.
+- Teacher prompt: natural-conversation behaviour (answer the person first, vary praise, reassure, suggest next step).
+### Changed
+- "again" / "slower" while a phrase is pending repeats it instead of counting as a failed try.
+
+## [0.4.1] - 2026-12-05 · Teacher is the voice agent, lower latency
+### Changed
+- Speaking Room opens on the teacher ("Start lesson"); the German-only roleplays moved below it. Users were picking
+  "Free conversation" and getting German-only replies.
+- Teacher prompt: explicit lesson flow (English explanation first, then German, then repeat) with a worked example,
+  and guidance for garbled speech recognition. Static instructions first so OpenAI can cache the prompt prefix.
+- Offline phrasebook replies follow the same flow (English lead-in per phrase).
+### Performance
+- One pooled keep-alive HTTPS client for OpenAI chat + embeddings (`providers/http.py`): no TLS handshake per reply
+  or per search query.
+- Teacher turns skip the book search while the learner is only repeating a phrase, and in offline mode.
+- Faster end-of-turn detection in teacher mode: 0.8 s for English questions (was 1.1 s), 1.0 s for German repeats.
+- Shorter replies (`max_tokens` 150, 3 sources). Demo assets are versioned (`?v=`) so browsers load new code.
+### Removed
+- Placeholder fields in the teacher's `feedback` event; unused helpers.
+
+## [0.4.0] - 2026-12-05 · Voice teacher
+### Added
+- **Teacher mode** in the Speaking Room (`teacher` scenario): explains in English, says German phrases with a German
+  voice, asks the learner to repeat, checks the attempt word by word and corrects with a sound tip (max 3 tries).
+  Bilingual markup `<de>` / `<practice>`, listening language switches to German while a phrase is pending.
+- Teacher mode teaches from the course books: `tutor_id` on `POST /v1/speaking/sessions`, hybrid search each turn,
+  sources in the `feedback` event. Offline phrasebook when no model is connected.
+- Session report: phrases said correctly and phrases to practise again.
+- `scripts/ingest_books.py` + `ai-service/books/`: bulk-load PDFs/DOCX/MD/TXT into a tutor's library (`--reindex`
+  after switching embedding model). Books are git-ignored.
+- `speaking_sessions.state` column (auto-migrated). Tests: `tests/test_teacher.py`.
+### Fixed
+- Pinned `opentelemetry-api<1.46`: 1.46 changed `get_logger()` and broke every request on current FastAPI.
+
 ## [0.3.1] - 2026-12-04 · Client requirements alignment
 ### Added
 - `docs/client-requirements/SKILL.md`: client AI requirements distilled from the 5 client documents (IDs, tiers,

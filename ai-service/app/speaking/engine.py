@@ -13,9 +13,13 @@ from typing import Any, AsyncIterator
 from fastapi import HTTPException
 
 from .. import db
+from ..knowledge import retriever
 from ..memory import extractor, store
-from ..providers.llm import LLMRequest, StreamStats, stream_llm
+from ..providers.llm import LLMRequest, StreamStats, get_llm, stream_llm
 from ..security import Identity
+from ..tutor.engine import load_tutor
+from ..tutor.prompts import format_sources
+from . import offline_teacher, teacher
 from .scenarios import FREE_TALK_QUESTIONS, SCENARIOS, Scenario
 
 SPEAK_SYSTEM = """You are {persona} Scene: {setting}
@@ -40,13 +44,19 @@ def _scenario(scenario_id: str) -> Scenario:
     return sc
 
 
-def start_session(identity: Identity, scenario_id: str) -> dict[str, Any]:
+def start_session(identity: Identity, scenario_id: str, tutor_id: str | None = None) -> dict[str, Any]:
     sc = _scenario(scenario_id)
     session_id = db.new_id("spk")
     goals = {g.id: False for g in sc.goals}
+    state: dict[str, Any] = {}
+    if sc.mode == "teacher":
+        if tutor_id:
+            load_tutor(identity, tutor_id)  # tenant-scoped: 404 / 403 if the student can't use these books
+        state = {"tutor_id": tutor_id, "target": None, "attempts": 0, "learned": [], "review": []}
     db.execute(
-        "INSERT INTO speaking_sessions (id,tenant_id,student_id,scenario_id,goals_state,started_at) VALUES (?,?,?,?,?,?)",
-        (session_id, identity.tenant_id, identity.user_id, scenario_id, db.dumps(goals), db.now()),
+        "INSERT INTO speaking_sessions (id,tenant_id,student_id,scenario_id,goals_state,state,started_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (session_id, identity.tenant_id, identity.user_id, scenario_id, db.dumps(goals), db.dumps(state), db.now()),
     )
     opening = sc.opening
     past = [p for p in store.recent_sessions(identity.tenant_id, identity.user_id, 3) if p["kind"] == "speaking"]
@@ -105,27 +115,31 @@ def _offline_reply(sc: Scenario, goals: dict, newly: list[str], errors, correcte
 _SENTENCE_END = re.compile(r"([.!?…]+)(\s+|$)")
 
 
-def _pop_sentences(buf: str, final: bool = False) -> tuple[list[str], str]:
+def _pop_sentences(buf: str, final: bool = False, keep_tags: bool = False) -> tuple[list[str], str]:
     """Split streamed text into speakable sentences as early as possible.
     A sentence is released at . ! ? (or at a comma once it is long), so text-to-speech can start
-    on sentence 1 while the model is still writing sentence 2."""
+    on sentence 1 while the model is still writing sentence 2. Never cuts inside a <de>/<practice> tag
+    (teacher mode), so "<de>Guten Tag! Wie geht's?</de>" stays one German phrase."""
+    clean = teacher.clean_markup if keep_tags else _for_speech
     out: list[str] = []
     while True:
-        m = _SENTENCE_END.search(buf)
-        if m and m.end() >= 6:
-            out.append(buf[:m.end()].strip())
-            buf = buf[m.end():]
-            continue
-        if len(buf) > 90 and "," in buf[40:]:
-            cut = buf.index(",", 40) + 1
-            out.append(buf[:cut].strip())
-            buf = buf[cut:]
-            continue
-        break
+        cut = None
+        for m in _SENTENCE_END.finditer(buf):
+            if m.end() >= 6 and not teacher.unbalanced(buf[:m.end()]):
+                cut = m.end()
+                break
+        if cut is None and len(buf) > 90 and "," in buf[40:]:
+            i = buf.index(",", 40) + 1
+            if not teacher.unbalanced(buf[:i]):
+                cut = i
+        if cut is None:
+            break
+        out.append(buf[:cut].strip())
+        buf = buf[cut:]
     if final and buf.strip():
         out.append(buf.strip())
         buf = ""
-    return [_for_speech(x) for x in out if _for_speech(x)], buf
+    return [clean(x) for x in out if clean(x)], buf
 
 
 async def learner_turn_stream(
@@ -139,6 +153,10 @@ async def learner_turn_stream(
     if s["status"] != "live":
         raise HTTPException(409, "Session already ended")
     sc = _scenario(s["scenario_id"])
+    if sc.mode == "teacher":
+        async for ev in _teacher_turn_stream(identity, s, sc, text, confidence, interrupted, t0):
+            yield ev
+        return
     goals: dict[str, bool] = db.loads(s["goals_state"], {})
     turn_id = _add_turn(identity, session_id, "learner", text, confidence)
 
@@ -205,15 +223,105 @@ async def learner_turn_stream(
            "first_sentence_ms": first_ms, "total_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
 
+async def _teacher_turn_stream(
+    identity: Identity, s: dict[str, Any], sc: Scenario, text: str, confidence: float | None,
+    interrupted: bool, t0: float,
+) -> AsyncIterator[dict[str, Any]]:
+    """Teacher mode turn: check the repeat-after-me attempt, look up the course books, then stream a
+    bilingual reply (English explanation, German in <de>, next phrase to repeat in <practice>)."""
+    session_id = s["id"]
+    state: dict[str, Any] = db.loads(s.get("state"), {}) or {}
+    _add_turn(identity, session_id, "learner", text, confidence)
+
+    # 1. pronunciation: compare what speech recognition heard with the phrase the learner was asked to say
+    attempt, words = None, []
+    target = state.get("target")
+    if target:
+        check = pronunciation_check(target, text, confidence)
+        words = check["words"]
+        attempt = teacher.evaluate(target, text, check, int(state.get("attempts", 0)))
+        if attempt.passed:
+            state["learned"] = [*[p for p in state.get("learned", []) if p != target], target]
+            state["review"] = [p for p in state.get("review", []) if p != target]
+        elif attempt.gave_up and target not in state.get("review", []):
+            state["review"] = [*state.get("review", []), target]
+        state["attempts"] = attempt.number if not (attempt.passed or attempt.gave_up or attempt.off_topic) else 0
+
+    # 2. course books (RAG): same tenant-scoped hybrid search as the text tutor. Skipped while the learner is
+    #    only repeating a phrase (nothing new to look up, saves a query-embedding round trip) and in offline mode
+    #    (the phrasebook can't use books, so we don't claim it did).
+    hits, grounded = [], False
+    if state.get("tutor_id") and (attempt is None or attempt.off_topic) and get_llm().name != "offline":
+        hits = await retriever.search(identity.tenant_id, state["tutor_id"], text, top_k=3)
+        grounded = retriever.is_grounded(hits)
+
+    db.execute("UPDATE speaking_sessions SET state=?, step=step+1 WHERE id=?", (db.dumps(state), session_id))
+    yield {
+        "event": "feedback",
+        "pronunciation": attempt.public(words) if attempt else None,
+        "sources": [{"title": h.source_title, "page": h.page, "section": h.heading_path} for h in hits[:3]]
+        if grounded else [],
+        "server_ms": round((time.perf_counter() - t0) * 1000, 1),
+    }
+
+    # 3. the teacher's reply
+    history = db.query("SELECT speaker, text FROM speaking_turns WHERE session_id=? ORDER BY created_at DESC LIMIT 10",
+                       (session_id,))
+    system = teacher.TEACHER_SYSTEM.format(
+        persona=sc.persona, level=sc.level, attempt=teacher.attempt_brief(attempt),
+        sources_rule=teacher.SOURCES_RULE_GROUNDED if grounded else teacher.SOURCES_RULE_NONE,
+        sources=format_sources(hits) if grounded else "(none)",
+        memory=store.memory_brief_for_prompt(identity.tenant_id, identity.user_id, sc.language, 2).replace("\n", " "),
+    )
+    if interrupted:
+        system += "\nThe learner interrupted you: respond to what they just said, don't finish your old sentence."
+    messages = [{"role": "system", "content": system}]
+    for h in reversed(history):
+        messages.append({"role": "user" if h["speaker"] == "learner" else "assistant", "content": h["text"]})
+
+    stats = StreamStats()
+    buf, spoken, first_ms = "", [], None
+    async for piece in stream_llm(LLMRequest(
+        messages=messages, task="speaking_reply", temperature=0.4, max_tokens=150,
+        usage_ctx={"tenant_id": identity.tenant_id, "user_id": identity.user_id, "feature": "speaking.teacher"},
+        fallback=lambda: offline_teacher.reply(text, attempt, state),
+    ), stats):
+        buf += piece
+        sentences, buf = _pop_sentences(buf, keep_tags=True)
+        for sentence in sentences:
+            first_ms = first_ms or round((time.perf_counter() - t0) * 1000, 1)
+            spoken.append(sentence)
+            yield {"event": "sentence", "text": sentence}
+    for sentence in _pop_sentences(buf, final=True, keep_tags=True)[0]:
+        first_ms = first_ms or round((time.perf_counter() - t0) * 1000, 1)
+        spoken.append(sentence)
+        yield {"event": "sentence", "text": sentence}
+
+    reply = " ".join(spoken)
+    _add_turn(identity, session_id, "ai", reply, None)
+    # 4. the phrase the learner should say next (the client listens in German for it)
+    practice = teacher.last_practice(reply)
+    if practice != state.get("target"):
+        state["attempts"] = 0
+    state["target"] = practice
+    db.execute("UPDATE speaking_sessions SET state=? WHERE id=?", (db.dumps(state), session_id))
+    yield {"event": "done", "ai_text": reply, "practice": practice, "target_lang": sc.target_lang,
+           "provider": stats.provider, "model": stats.model,
+           "first_sentence_ms": first_ms, "total_ms": round((time.perf_counter() - t0) * 1000, 1)}
+
+
 async def learner_turn(identity: Identity, session_id: str, text: str, confidence: float | None) -> dict[str, Any]:
     """Non-streaming variant (same pipeline), for simple clients and tests."""
     result: dict[str, Any] = {}
     async for ev in learner_turn_stream(identity, session_id, text, confidence):
         if ev["event"] == "feedback":
-            result.update({k: ev[k] for k in ("goals", "goals_completed_now", "scene_complete", "feedback")})
+            result.update({k: ev[k] for k in ("goals", "goals_completed_now", "scene_complete", "feedback",
+                                              "pronunciation", "sources") if k in ev})
         elif ev["event"] == "done":
             result.update({"ai_text": ev["ai_text"], "provider": ev["provider"],
                            "first_sentence_ms": ev["first_sentence_ms"]})
+            if "practice" in ev:
+                result["practice"] = ev["practice"]
     return result
 
 
@@ -262,6 +370,16 @@ def end_session(identity: Identity, session_id: str) -> dict[str, Any]:
         "focus_next": focus,
         "memory_headline": prof["headline"],
     }
+    if sc.mode == "teacher":
+        st = db.loads(s.get("state"), {}) or {}
+        review = [*st.get("review", []), *([st["target"]] if st.get("target") else [])]
+        report["phrases_learned"] = st.get("learned", [])
+        report["phrases_to_review"] = list(dict.fromkeys(p for p in review if p not in report["phrases_learned"]))
+        if report["phrases_learned"]:
+            n = len(report["phrases_learned"])
+            report["strengths"] = [f"You said {n} new German phrase{'s' if n > 1 else ''} correctly",
+                                   *[x for x in report["strengths"] if not x.startswith("You started")]]
+        report["goals_completed"], report["goals_missed"] = [], []
     db.execute("UPDATE speaking_sessions SET status='ended', ended_at=?, report=? WHERE id=?",
                (db.now(), db.dumps(report), session_id))
     return report

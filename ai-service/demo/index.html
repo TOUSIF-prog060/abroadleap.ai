@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LeapTutor AI - Demo</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=0.4.2" />
 </head>
 <body>
   <header class="topbar">
@@ -93,8 +93,16 @@
         <div id="scenarioPicker">
           <div class="section-head">
             <h2>Speaking Room</h2>
-            <p class="muted">Real-life roleplays in German. Speak, the AI answers out loud, and your mistakes feed your Learner Memory.</p>
           </div>
+          <div class="card teacher-hero">
+            <div>
+              <h3>🧑‍🏫 Your German teacher</h3>
+              <p>Ask in English, for example <b>"How do I order a coffee in German?"</b> She explains in English,
+                says it in German, you repeat it, and she corrects your pronunciation.</p>
+            </div>
+            <button class="primary big-btn" id="startTeacher">🎙️ Start lesson</button>
+          </div>
+          <h3 class="sub-head">Roleplay practice <span class="muted small">(German only, for when you're ready to talk)</span></h3>
           <div class="scenario-grid" id="scenarioGrid"></div>
           <p class="muted small" id="speechSupport"></p>
         </div>
@@ -273,7 +281,7 @@
     </main>
   </div>
   <div id="toast" class="toast hidden"></div>
-  <script src="voice.js"></script>
-  <script src="app.js"></script>
+  <script src="voice.js?v=0.4.2"></script>
+  <script src="app.js?v=0.4.2"></script>
 </body>
 </html>

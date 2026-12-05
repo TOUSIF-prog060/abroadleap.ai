@@ -18,10 +18,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable
 
-import httpx
 
 from ..config import settings
 from .. import db
+from . import http
 
 log = logging.getLogger("leaptutor.llm")
 
@@ -120,8 +120,7 @@ class OpenAIProvider(LLMProvider):
     async def health(self) -> bool:
         """Checks the key works AND the configured model is available to it."""
         try:
-            async with httpx.AsyncClient(timeout=8) as client:
-                r = await client.get(f"{self.base_url}/models/{self.model}", headers=self._headers())
+            r = await http.client().get(f"{self.base_url}/models/{self.model}", headers=self._headers(), timeout=8)
             if r.status_code == 200:
                 return True
             self.last_error = {401: "invalid OPENAI_API_KEY", 404: f"model '{self.model}' not available to this key",
@@ -134,27 +133,27 @@ class OpenAIProvider(LLMProvider):
         model = self.background_model if req.task in BACKGROUND_TASKS else self.model
         stats.model = model
         payload = build_chat_payload(model, req)
-        async with httpx.AsyncClient(timeout=settings.llm_timeout_s) as client:
-            async with client.stream(
-                "POST", f"{self.base_url}/chat/completions", json=payload, headers=self._headers()
-            ) as r:
-                if r.status_code >= 400:
-                    body = (await r.aread()).decode("utf-8", "replace")[:300]
-                    raise RuntimeError(f"OpenAI HTTP {r.status_code}: {body}")
-                async for line in r.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    obj = json.loads(data)
-                    if obj.get("usage"):
-                        stats.input_tokens = obj["usage"].get("prompt_tokens", 0)
-                        stats.output_tokens = obj["usage"].get("completion_tokens", 0)
-                    for choice in obj.get("choices", []):
-                        piece = (choice.get("delta") or {}).get("content")
-                        if piece:
-                            yield piece
+        async with http.client().stream(
+            "POST", f"{self.base_url}/chat/completions", json=payload, headers=self._headers(),
+            timeout=settings.llm_timeout_s,
+        ) as r:
+            if r.status_code >= 400:
+                body = (await r.aread()).decode("utf-8", "replace")[:300]
+                raise RuntimeError(f"OpenAI HTTP {r.status_code}: {body}")
+            async for line in r.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                obj = json.loads(data)
+                if obj.get("usage"):
+                    stats.input_tokens = obj["usage"].get("prompt_tokens", 0)
+                    stats.output_tokens = obj["usage"].get("completion_tokens", 0)
+                for choice in obj.get("choices", []):
+                    piece = (choice.get("delta") or {}).get("content")
+                    if piece:
+                        yield piece
 
 
 # ---------------------------------------------------------------------------
