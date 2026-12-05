@@ -10,8 +10,9 @@ Markup in the reply (the client speaks each part with the right voice):
   <de>...</de>              German, spoken with a German voice
   <practice>...</practice>  the German phrase the learner should repeat now (spoken in German, sets the target)
 
-Honest limit: the browser's speech recognition returns words, not sounds. A wrong sound shows up as a different
-or missing word, so this catches clear mispronunciations, not subtle accents."""
+The listening itself (alignment, phonetic matching, sound diagnosis) is in pronounce.py. Honest limit: browser
+speech recognition returns words, not sounds, so we catch sounds that change what is heard (ch as sh, ü as u,
+"hello" for "Hallo"), not subtle accent."""
 from __future__ import annotations
 
 import re
@@ -77,7 +78,8 @@ class Attempt:
     heard: str
     score: int
     word_accuracy: int
-    missed: list[str]
+    missed: list[str]    # words not said right (missed or a sound off)
+    corrections: list[dict[str, str]]   # per word: what we heard, which sound, tip (also on a pass: polish)
     passed: bool
     gave_up: bool        # out of attempts: move on
     off_topic: bool      # learner said something else instead of repeating
@@ -85,24 +87,34 @@ class Attempt:
 
     def public(self, words: list[dict]) -> dict[str, Any]:
         return {"target": self.target, "heard": self.heard, "score": self.score, "words": words,
-                "passed": self.passed, "attempt": self.number, "max_attempts": MAX_ATTEMPTS,
+                "corrections": self.corrections, "passed": self.passed, "attempt": self.number, "max_attempts": MAX_ATTEMPTS,
                 "off_topic": self.off_topic}
 
 
 def evaluate(target: str, heard: str, check: dict[str, Any], attempts_before: int) -> Attempt:
     """Turn a word-level pronunciation check into a teaching decision."""
     tw = [w["word"] for w in check["words"]]
-    missed = [w["word"] for w in check["words"] if not w["ok"]]
+    missed = [w["word"] for w in check["words"] if w.get("status", "ok" if w["ok"] else "missed") != "ok"]
     acc = check["word_accuracy"]
-    # one small slip in a longer phrase still counts (recognition is not perfect)
-    passed = not missed or (len(tw) >= 4 and len(missed) == 1)
+    # first try: every word must come through, so a wrong sound gets corrected. From the second try, one slip in a
+    # longer phrase still counts (recognition is not perfect); the slip is still mentioned as a polish
+    passed = not missed or (len(tw) >= 4 and len(missed) == 1 and attempts_before >= 1)
     heard_words = re.findall(r"[a-zäöüß']+", heard.lower())
     # not an attempt: a different sentence, or a request like "again" / "slower" (then we repeat, no try is used up)
     off_topic = acc == 0 and (len(heard_words) >= 3 or bool(ASK_AGAIN_RE.search(heard.lower())))
     number = attempts_before + 1
-    return Attempt(target=target, heard=heard, score=check["score"], word_accuracy=acc, missed=missed,
+    return Attempt(target=target, heard=check.get("heard", heard), score=check["score"], word_accuracy=acc,
+                   missed=missed, corrections=[] if off_topic else check.get("corrections", []),
                    passed=passed, gave_up=not passed and not off_topic and number >= MAX_ATTEMPTS,
                    off_topic=off_topic, number=number)
+
+
+def _corrections_text(a: Attempt) -> str:
+    parts = []
+    for c in a.corrections:
+        heard = f'heard "{c["heard"]}"' if c["heard"] else "not heard"
+        parts.append(f'"{c["word"]}" ({heard}{", sound " + c["sound"] if c["sound"] else ""}): {c["tip"]}')
+    return "; ".join(parts) or "none"
 
 
 def attempt_brief(a: Attempt | None) -> str:
@@ -112,18 +124,20 @@ def attempt_brief(a: Attempt | None) -> str:
     if a.off_topic:
         return (f"{said} They said something else instead of repeating it. Respond to what they said. "
                 "You may offer the phrase again later.")
+    fixes = f"Sound check per word: {_corrections_text(a)}."
     if a.passed:
-        return (f"{said} That is correct. Praise them briefly and specifically, then teach one closely related, "
-                "useful phrase (with <practice>) or ask what they want to learn next.")
-    missed = ", ".join(a.missed) or "the phrase"
+        polish = (" Then add ONE small polish in a friendly way: the first sound from the check, with its tip, and say "
+                  "that word once in <de>.") if a.corrections else ""
+        return (f"{said} That counts as correct. {fixes if a.corrections else ''} Praise them briefly and "
+                f"specifically.{polish} Then teach one closely related, useful phrase (with <practice>) or ask what "
+                "they want to learn next.")
     if a.gave_up:
-        return (f"{said} Words that did not come through: {missed}. This was attempt {a.number} of {MAX_ATTEMPTS}. "
-                "Encourage them warmly, say the phrase once more with <de> (not <practice>), say it is fine to "
-                "practise it again later, and move on.")
-    return (f"{said} Words that did not come through: {missed}. This was attempt {a.number} of {MAX_ATTEMPTS}. "
-            "Kindly name the word to fix, give one concrete tip for the sound, then ask them to try again with "
-            f"<practice>{a.target}</practice>. Note: speech recognition is imperfect; capital letters and "
-            "punctuation do not matter.")
+        return (f"{said} {fixes} This was attempt {a.number} of {MAX_ATTEMPTS}. Encourage them warmly, say the "
+                "phrase once more with <de> (not <practice>), say it is fine to practise it again later, and move on.")
+    return (f"{said} {fixes} This was attempt {a.number} of {MAX_ATTEMPTS}. Correct them like a real teacher: "
+            "say what you heard (\"you said ish\"), name the word and the sound, give the tip in simple words, say "
+            "that word alone in <de>, then ask for the whole phrase again with "
+            f"<practice>{a.target}</practice>. Capital letters and punctuation do not matter.")
 
 
 # ---------------------------------------------------------------------------------------- markup helpers

@@ -2,7 +2,12 @@
  *
  * Feels like talking, not like pressing buttons:
  *  - hands-free: the mic stays open, an on-device voice activity detector (VAD) decides when you start/stop
- *  - fast endpointing: your turn is sent ~0.8 s after you stop (1.1 s for beginners), not after a long silence timeout
+ *  - fast endpointing: your turn is sent ~0.65 s after you stop (0.25 s once a practice phrase is fully heard),
+ *    timed by the on-device voice detector, not by the recogniser's late final results
+ *  - instant hand-off: all parts of a reply are queued in the speech engine at once (no gap between English and
+ *    German), and a soft chime marks "your turn" the moment the AI stops
+ *  - better listening: up to 5 recognition alternatives go to the server, and the practice phrase is used as a
+ *    recognition hint where the browser supports it
  *  - streaming: the server sends instant feedback, then each sentence as soon as it is ready; we start speaking
  *    sentence 1 while sentence 2 is still being generated
  *  - barge-in: talk over the AI (or tap the orb) and it stops and listens
@@ -17,7 +22,7 @@
 
   const STATE_STYLE = {
     idle:      { a: "#8b97ad", b: "#c9d2e3", label: "Tap the orb to start talking" },
-    listening: { a: "#456bfa", b: "#38c6f4", label: "Listening… just talk" },
+    listening: { a: "#456bfa", b: "#38c6f4", label: "Your turn… just talk" },
     hearing:   { a: "#2f5bff", b: "#22d3ee", label: "I'm listening…" },
     thinking:  { a: "#7958e8", b: "#b39dff", label: "Thinking…" },
     speaking:  { a: "#7958e8", b: "#f472b6", label: "Speaking. Talk anytime to interrupt" },
@@ -95,7 +100,8 @@
       this.recLang = this.lang; this.practice = null;
       this.orb = new Orb(opts.canvas);
       this.state = "idle"; this.active = false; this.muted = false;
-      this.queue = []; this.speakingNow = false; this.streamDone = true; this.abort = null;
+      this.pending = 0; this.ttsGen = 0; this.speakingNow = false; this.streamDone = true; this.abort = null;
+      this.alts = [];
       this.finalText = ""; this.interimText = ""; this.lastHeard = 0; this.lastSpeechAt = 0;
       this.nudges = 0; this.interruptedFlag = false; this.bargeEnabled = true;
       // beginners get more time to think mid-sentence
@@ -132,8 +138,7 @@
     stop() {
       this.active = false; clearInterval(this.tick);
       this.abort?.abort(); this.stopRecognition(true);
-      if ("speechSynthesis" in window) speechSynthesis.cancel();
-      this.queue = []; this.orb.setState("idle"); this.orb.stop();
+      this.cancelSpeech(); this.orb.setState("idle"); this.orb.stop();
       this.stream?.getTracks().forEach((t) => t.stop()); this.ac?.close().catch(() => {});
     }
 
@@ -185,12 +190,18 @@
       if (speakingAI && this.bargeEnabled && this.voiceFrames >= 8) { this.voiceFrames = 0; this.interrupt(); return; }
 
       if (this.state === "listening") {
-        const haveText = (this.finalText + this.interimText).trim().length > 0;
-        const quietFor = now - Math.max(this.lastSpeechAt, this.lastHeard);
-        // endpoint: we have words, the VAD says silence and recognition stopped updating
-        // teacher mode: English questions end fast (0.8 s); German repeats get a little more room (1.0 s)
-        const endMs = this.mode === "teacher" ? (this.recLang === this.lang ? 800 : 1000) : this.endpointMs;
-        if (haveText && quietFor > endMs) { this.commitTurn(); return; }
+        const said = (this.finalText + " " + this.interimText).trim();
+        const haveText = said.length > 0;
+        // Endpoint on the on-device voice detector (it knows you stopped right away), not on the recogniser: its
+        // final result arrives ~0.5 s late and used to restart the wait. Teacher mode: questions end after 0.65 s;
+        // a repeat that already contains the whole practice phrase is sent after 0.25 s.
+        let endMs = this.endpointMs;
+        if (this.mode === "teacher") endMs = this.recLang === this.lang ? 650 : (this.heardPractice(said) ? 250 : 850);
+        const vadQuiet = now - (this.micOk ? this.lastSpeechAt : this.lastHeard);
+        const recQuiet = now - this.lastHeard;
+        if (haveText && ((vadQuiet > endMs && recQuiet > Math.min(endMs, 250)) || recQuiet > endMs + 1200)) {
+          this.commitTurn(); return;
+        }
         // teacher-like nudges when the learner stays silent
         if (!haveText && now - this.listenStartedAt > 9000 && this.nudges === 0) { this.nudges = 1; this.nudge(0); }
         else if (!haveText && now - this.listenStartedAt > 22000 && this.nudges === 1) { this.nudges = 2; this.nudge(1); }
@@ -198,25 +209,37 @@
     }
 
     // ------------------------------------------------------------------ speech recognition
-    listen() {
+    listen(handOff = false) {
       if (!this.active) return;
-      this.finalText = ""; this.interimText = ""; this.listenStartedAt = performance.now(); this.lastHeard = 0;
+      this.finalText = ""; this.interimText = ""; this.alts = [];
+      this.listenStartedAt = performance.now(); this.lastHeard = 0;
       this.setState("listening");
+      if (handOff) this.chime();
       if (!SR || this.muted) return;
       this.stopRecognition(true);
       const rec = new SR();
-      rec.lang = this.recLang || this.lang; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+      rec.lang = this.recLang || this.lang; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 5;
+      // recognition hint: the phrase the learner is repeating (Web Speech "phrases", newer Chrome/Edge)
+      if (this.practice && this.recLang !== this.lang && !this.noPhrases && window.SpeechRecognitionPhrase && "phrases" in rec) {
+        try { rec.phrases = [new window.SpeechRecognitionPhrase(this.practice, 5.0)]; } catch { this.noPhrases = true; }
+      }
       rec.onresult = (e) => {
         let interim = "";
         for (let i = e.resultIndex; i < e.results.length; i++) {
           const res = e.results[i];
-          if (res.isFinal) { this.finalText += (this.finalText ? " " : "") + res[0].transcript.trim(); this.conf = res[0].confidence || this.conf; }
+          if (res.isFinal) {
+            this.finalText += (this.finalText ? " " : "") + res[0].transcript.trim(); this.conf = res[0].confidence || this.conf;
+            this.alts.push(Array.from(res, (a) => a.transcript.trim()).filter(Boolean));
+          }
           else interim += res[0].transcript;
         }
         this.interimText = interim; this.lastHeard = performance.now();
         this.cb.onInterim?.((this.finalText + " " + interim).trim());
       };
-      rec.onerror = (e) => { if (!["no-speech", "aborted"].includes(e.error)) this.cb.onError?.(`Speech recognition: ${e.error}`); };
+      rec.onerror = (e) => {
+        if (e.error === "phrases-not-supported") { this.noPhrases = true; return; } // restarts without the hint
+        if (!["no-speech", "aborted"].includes(e.error)) this.cb.onError?.(`Speech recognition: ${e.error}`);
+      };
       rec.onend = () => { if (this.rec === rec) { this.rec = null; if (this.active && this.state === "listening" && !this.muted) setTimeout(() => this.state === "listening" && !this.rec && this.restartRec(), 120); } };
       this.rec = rec;
       try { rec.start(); } catch { /* already started */ }
@@ -224,13 +247,45 @@
 
     restartRec() {
       // Chrome ends continuous recognition after silence; keep the text we have and resume
-      const keep = this.finalText;
-      this.listenRecOnly(); this.finalText = keep;
+      const keep = this.finalText, alts = this.alts;
+      this.listenRecOnly(); this.finalText = keep; this.alts = alts;
     }
     listenRecOnly() {
       if (!SR) return;
       const prevFinal = this.finalText, started = this.listenStartedAt, nudges = this.nudges;
       this.listen(); this.finalText = prevFinal; this.listenStartedAt = started; this.nudges = nudges;
+    }
+
+    // the whole practice phrase is already in what we heard: no need to wait for more
+    heardPractice(said) {
+      if (!this.practice) return false;
+      const norm = (t) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").match(/[a-z]+/g) || [];
+      const heard = new Set(norm(said));
+      return norm(this.practice).every((w) => heard.has(w));
+    }
+
+    // other full-utterance hypotheses: the k-th alternative of every recognised segment
+    alternatives(primary) {
+      const out = [];
+      for (let k = 1; k < 5; k++) {
+        if (!this.alts.some((a) => a.length > k)) break;
+        const t = [...this.alts.map((a) => a[Math.min(k, a.length - 1)]), this.interimText].join(" ").replace(/\s+/g, " ").trim();
+        if (t && t !== primary && !out.includes(t)) out.push(t);
+      }
+      return out;
+    }
+
+    // soft two-note chime: "your turn" (quiet, short, below the voice detector's interest)
+    chime() {
+      if (!this.ac) return;
+      try {
+        if (this.ac.state === "suspended") this.ac.resume();
+        const t = this.ac.currentTime, o = this.ac.createOscillator(), g = this.ac.createGain();
+        o.type = "sine"; o.frequency.setValueAtTime(660, t); o.frequency.setValueAtTime(990, t + 0.07);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        o.connect(g).connect(this.ac.destination); o.start(t); o.stop(t + 0.17);
+      } catch { /* sound is optional */ }
     }
 
     stopRecognition(abort) {
@@ -242,16 +297,16 @@
     commitTurn(typedText) {
       const text = (typedText ?? (this.finalText + " " + this.interimText)).replace(/\s+/g, " ").trim();
       if (!text) return;
+      const alternatives = typedText ? [] : this.alternatives(text);
       this.stopRecognition(true);
-      this.finalText = ""; this.interimText = ""; this.nudges = 0;
+      this.finalText = ""; this.interimText = ""; this.alts = []; this.nudges = 0;
       this.cb.onUserText?.(text, typedText ? null : (this.conf ?? null));
-      this.sendTurn(text, typedText ? null : (this.conf ?? null));
+      this.sendTurn(text, typedText ? null : (this.conf ?? null), alternatives);
       this.conf = null;
     }
 
-    async sendTurn(text, confidence) {
-      if ("speechSynthesis" in window) speechSynthesis.cancel();
-      this.queue = []; this.streamDone = false;
+    async sendTurn(text, confidence, alternatives = []) {
+      this.cancelSpeech(); this.streamDone = false;
       this.setState("thinking");
       this.turnStartedAt = performance.now(); this.firstAudioLogged = false;
       const interrupted = this.interruptedFlag; this.interruptedFlag = false;
@@ -259,7 +314,7 @@
       try {
         const res = await fetch(`/v1/speaking/sessions/${this.o.session.session_id}/turns/stream`, {
           method: "POST", headers: this.o.headers(), signal: ctrl.signal,
-          body: JSON.stringify({ text, confidence, interrupted }),
+          body: JSON.stringify({ text, confidence, interrupted, alternatives }),
         });
         if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.detail || res.status); }
         const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
@@ -285,7 +340,7 @@
       } catch (e) {
         if (e.name !== "AbortError") { this.cb.onError?.(e.message); this.listen(); }
       } finally {
-        if (this.abort === ctrl) { this.streamDone = true; if (!this.speakingNow && !this.queue.length && this.state !== "listening") this.listen(); }
+        if (this.abort === ctrl) { this.streamDone = true; if (!this.speakingNow && !this.pending && this.state !== "listening") this.listen(true); }
       }
     }
 
@@ -313,57 +368,69 @@
       return out;
     }
 
+    // Every part goes into the browser's speech queue right away: the engine plays them back to back (and online
+    // voices fetch the next part while the current one plays), so there is no pause between English and German
+    // and the hand-off to the learner happens the moment the last part ends.
     enqueue(text, isOpening = false) {
       const parts = this.segments(text);
-      parts.forEach((p, i) => this.queue.push({ ...p, caption: i === 0 ? text : null }));
       this.cb.onAiSentence?.(text, isOpening);
-      if (!this.speakingNow) this.speakNext();
+      if (!("speechSynthesis" in window)) { if (this.streamDone !== false) this.listen(true); return; }
+      parts.forEach((p, i) => this.speakPart({ ...p, caption: i === 0 ? text : null }));
     }
 
-    speakNext() {
+    speakPart(item) {
       if (!this.active) return;
-      const item = this.queue.shift();
-      if (!item) {
-        this.speakingNow = false;
-        if (this.streamDone !== false) this.listen();
-        return;
-      }
-      const text = item.say;
-      if (!("speechSynthesis" in window)) { this.speakingNow = false; this.listen(); return; }
-      this.speakingNow = true; this.setState("speaking");
-      this.stopRecognition(true); // don't transcribe our own voice
-      const u = new SpeechSynthesisUtterance(text);
+      const gen = this.ttsGen;
+      if (!this.speakingNow) { this.stopRecognition(true); this.setState("speaking"); } // don't transcribe our own voice
+      this.speakingNow = true; this.pending++;
+      const u = new SpeechSynthesisUtterance(item.say);
       const isTarget = item.lang !== this.lang;
       u.lang = item.lang; const v = isTarget ? this.voiceTarget : this.voice; if (v) u.voice = v;
       u.rate = parseFloat(document.getElementById("rate")?.value || this.rate) * (item.slow ? 0.85 : 1);
+      let started = false, finished = false;
       u.onstart = () => {
-        if (started) return; started = true;
+        if (gen !== this.ttsGen || started) return; started = true;
         if (item.caption) this.cb.onCaption?.(item.caption);
         if (!this.firstAudioLogged && this.turnStartedAt) {
           this.firstAudioLogged = true; this.cb.onLatency?.(Math.round(performance.now() - this.turnStartedAt));
         }
+        // safety net: some browsers never fire onend; never let the conversation freeze
+        this.armWatchdog(1500 + (item.say.split(/\s+/).length * 430) / (u.rate || 1));
       };
       u.onboundary = () => { this.boundaryKick = 0.35; };
-      // Safety net: some browsers occasionally never fire onend (or have no voice installed).
-      // Never let the conversation freeze: move on after the expected duration + margin.
-      const expected = 1500 + (text.split(/\s+/).length * 430) / (u.rate || 1);
-      let finished = false;
-      const next = () => {
-        if (finished) return; finished = true; clearTimeout(guard);
-        if (!started) u.onstart(); // no voice available: still show the caption + latency
-        if (this.speakingNow && this.currentUtterance === u) this.speakNext();
+      u.onend = u.onerror = () => {
+        if (gen !== this.ttsGen || finished) return; finished = true;
+        if (!started) { started = true; if (item.caption) this.cb.onCaption?.(item.caption); }
+        this.pending = Math.max(0, this.pending - 1);
+        if (this.pending) { this.armWatchdog(4000); return; }   // next part should start right away
+        this.speechFinished();
       };
-      let started = false;
-      const guard = setTimeout(next, expected);
-      u.onend = next; u.onerror = next;
-      this.currentUtterance = u;
+      if (this.pending === 1) this.armWatchdog(4000);           // nothing playing yet: it must start soon
       speechSynthesis.speak(u);
     }
 
-    interrupt() {
-      this.currentUtterance = null;
+    speechFinished() {
+      clearTimeout(this.watchdog); this.speakingNow = false;
+      if (this.streamDone !== false && this.active) this.listen(true); // your turn, immediately
+    }
+
+    armWatchdog(ms) {
+      clearTimeout(this.watchdog);
+      const gen = this.ttsGen;
+      this.watchdog = setTimeout(() => {
+        if (gen !== this.ttsGen) return;
+        this.cancelSpeech(); this.speechFinished();
+      }, ms);
+    }
+
+    cancelSpeech() {
+      this.ttsGen++; this.pending = 0; this.speakingNow = false; clearTimeout(this.watchdog);
       if ("speechSynthesis" in window) speechSynthesis.cancel();
-      this.abort?.abort(); this.queue = []; this.speakingNow = false; this.streamDone = true;
+    }
+
+    interrupt() {
+      this.cancelSpeech();
+      this.abort?.abort(); this.streamDone = true;
       this.interruptedFlag = true;
       this.cb.onInterrupted?.();
       this.listen();

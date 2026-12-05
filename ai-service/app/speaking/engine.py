@@ -5,7 +5,6 @@ text-to-speech, and sends the transcript + recognition confidence. This keeps th
 provider-independent. Production upgrade path (server-side STT/TTS, LiveKit) is in docs/07-speaking-room.md."""
 from __future__ import annotations
 
-import difflib
 import re
 import time
 from typing import Any, AsyncIterator
@@ -19,7 +18,7 @@ from ..providers.llm import LLMRequest, StreamStats, get_llm, stream_llm
 from ..security import Identity
 from ..tutor.engine import load_tutor
 from ..tutor.prompts import format_sources
-from . import offline_teacher, teacher
+from . import offline_teacher, pronounce, teacher
 from .scenarios import FREE_TALK_QUESTIONS, SCENARIOS, Scenario
 
 SPEAK_SYSTEM = """You are {persona} Scene: {setting}
@@ -144,6 +143,7 @@ def _pop_sentences(buf: str, final: bool = False, keep_tags: bool = False) -> tu
 
 async def learner_turn_stream(
     identity: Identity, session_id: str, text: str, confidence: float | None, interrupted: bool = False,
+    alternatives: list[str] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """One spoken turn, streamed.
     Events: `feedback` (instant: corrections + goals, before the model starts),
@@ -154,7 +154,7 @@ async def learner_turn_stream(
         raise HTTPException(409, "Session already ended")
     sc = _scenario(s["scenario_id"])
     if sc.mode == "teacher":
-        async for ev in _teacher_turn_stream(identity, s, sc, text, confidence, interrupted, t0):
+        async for ev in _teacher_turn_stream(identity, s, sc, text, confidence, interrupted, t0, alternatives):
             yield ev
         return
     goals: dict[str, bool] = db.loads(s["goals_state"], {})
@@ -225,7 +225,7 @@ async def learner_turn_stream(
 
 async def _teacher_turn_stream(
     identity: Identity, s: dict[str, Any], sc: Scenario, text: str, confidence: float | None,
-    interrupted: bool, t0: float,
+    interrupted: bool, t0: float, alternatives: list[str] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Teacher mode turn: check the repeat-after-me attempt, look up the course books, then stream a
     bilingual reply (English explanation, German in <de>, next phrase to repeat in <practice>)."""
@@ -237,7 +237,7 @@ async def _teacher_turn_stream(
     attempt, words = None, []
     target = state.get("target")
     if target:
-        check = pronunciation_check(target, text, confidence)
+        check = pronunciation_check(target, text, confidence, alternatives)
         words = check["words"]
         attempt = teacher.evaluate(target, text, check, int(state.get("attempts", 0)))
         if attempt.passed:
@@ -246,6 +246,11 @@ async def _teacher_turn_stream(
         elif attempt.gave_up and target not in state.get("review", []):
             state["review"] = [*state.get("review", []), target]
         state["attempts"] = attempt.number if not (attempt.passed or attempt.gave_up or attempt.off_topic) else 0
+
+    # questions: if speech recognition offered several hearings, use the first one the phrasebook understands
+    ask = text
+    if alternatives and (attempt is None or attempt.off_topic) and not offline_teacher.find_phrase(text):
+        ask = next((h for h in alternatives if offline_teacher.find_phrase(h)), text)
 
     # 2. course books (RAG): same tenant-scoped hybrid search as the text tutor. Skipped while the learner is
     #    only repeating a phrase (nothing new to look up, saves a query-embedding round trip) and in offline mode
@@ -284,7 +289,7 @@ async def _teacher_turn_stream(
     async for piece in stream_llm(LLMRequest(
         messages=messages, task="speaking_reply", temperature=0.4, max_tokens=150,
         usage_ctx={"tenant_id": identity.tenant_id, "user_id": identity.user_id, "feature": "speaking.teacher"},
-        fallback=lambda: offline_teacher.reply(text, attempt, state),
+        fallback=lambda: offline_teacher.reply(ask, attempt, state),
     ), stats):
         buf += piece
         sentences, buf = _pop_sentences(buf, keep_tags=True)
@@ -310,10 +315,11 @@ async def _teacher_turn_stream(
            "first_sentence_ms": first_ms, "total_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
 
-async def learner_turn(identity: Identity, session_id: str, text: str, confidence: float | None) -> dict[str, Any]:
+async def learner_turn(identity: Identity, session_id: str, text: str, confidence: float | None,
+                       alternatives: list[str] | None = None) -> dict[str, Any]:
     """Non-streaming variant (same pipeline), for simple clients and tests."""
     result: dict[str, Any] = {}
-    async for ev in learner_turn_stream(identity, session_id, text, confidence):
+    async for ev in learner_turn_stream(identity, session_id, text, confidence, alternatives=alternatives):
         if ev["event"] == "feedback":
             result.update({k: ev[k] for k in ("goals", "goals_completed_now", "scene_complete", "feedback",
                                               "pronunciation", "sources") if k in ev})
@@ -385,21 +391,7 @@ def end_session(identity: Identity, session_id: str) -> dict[str, Any]:
     return report
 
 
-def pronunciation_check(target: str, heard: str, confidence: float | None) -> dict[str, Any]:
-    """Compare what the learner was asked to say with what speech recognition heard."""
-    def words(t: str) -> list[str]:
-        return re.findall(r"[a-zäöüß]+", t.lower())
-    tw, hw = words(target), words(heard)
-    sm = difflib.SequenceMatcher(None, tw, hw)
-    matched = set()
-    for block in sm.get_matching_blocks():
-        matched.update(range(block.a, block.a + block.size))
-    word_results = [{"word": w, "ok": i in matched} for i, w in enumerate(tw)]
-    accuracy = round(100 * len(matched) / len(tw)) if tw else 0
-    score = round(accuracy * (0.7 + 0.3 * (confidence if confidence is not None else 0.8)))
-    missed = [w["word"] for w in word_results if not w["ok"]]
-    return {
-        "score": score, "word_accuracy": accuracy, "words": word_results,
-        "tip": "Perfect! Try a little faster." if not missed else f"Practise these words: {', '.join(missed[:4])}",
-        "note": "Indicative practice score based on browser speech recognition.",
-    }
+def pronunciation_check(target: str, heard: str, confidence: float | None,
+                        alternatives: list[str] | None = None) -> dict[str, Any]:
+    """Compare what the learner was asked to say with what speech recognition heard (best of the alternatives)."""
+    return pronounce.check(target, heard, confidence, alternatives)
