@@ -69,6 +69,8 @@ class DrillAnswer(BaseModel):
 
 class SpeakingStart(BaseModel):
     scenario_id: str = Field(..., examples=["baeckerei"])
+    tutor_id: str | None = Field(None, description="Teacher mode: whose course books (knowledge sources) to teach from",
+                                 examples=["tut_demo_german"])
 
 
 class SpeakingTurn(BaseModel):

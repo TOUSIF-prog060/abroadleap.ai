@@ -88,6 +88,11 @@
     constructor(opts) {
       this.o = opts; this.cb = opts.callbacks || {};
       this.lang = opts.session.scenario.speech_lang || "de-DE";
+      // Teacher mode: explanations in this.lang (English), German parts (<de>, <practice>) in targetLang.
+      // We listen in English for questions and switch to German while the learner repeats a phrase.
+      this.mode = opts.session.scenario.mode || "roleplay";
+      this.targetLang = opts.session.scenario.target_lang || this.lang;
+      this.recLang = this.lang; this.practice = null;
       this.orb = new Orb(opts.canvas);
       this.state = "idle"; this.active = false; this.muted = false;
       this.queue = []; this.speakingNow = false; this.streamDone = true; this.abort = null;
@@ -183,7 +188,9 @@
         const haveText = (this.finalText + this.interimText).trim().length > 0;
         const quietFor = now - Math.max(this.lastSpeechAt, this.lastHeard);
         // endpoint: we have words, the VAD says silence and recognition stopped updating
-        if (haveText && quietFor > this.endpointMs) { this.commitTurn(); return; }
+        // teacher mode: English questions end fast (0.8 s); German repeats get a little more room (1.0 s)
+        const endMs = this.mode === "teacher" ? (this.recLang === this.lang ? 800 : 1000) : this.endpointMs;
+        if (haveText && quietFor > endMs) { this.commitTurn(); return; }
         // teacher-like nudges when the learner stays silent
         if (!haveText && now - this.listenStartedAt > 9000 && this.nudges === 0) { this.nudges = 1; this.nudge(0); }
         else if (!haveText && now - this.listenStartedAt > 22000 && this.nudges === 1) { this.nudges = 2; this.nudge(1); }
@@ -198,7 +205,7 @@
       if (!SR || this.muted) return;
       this.stopRecognition(true);
       const rec = new SR();
-      rec.lang = this.lang; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+      rec.lang = this.recLang || this.lang; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
       rec.onresult = (e) => {
         let interim = "";
         for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -265,7 +272,13 @@
             const data = JSON.parse((block.match(/^data: (.*)$/m) || [])[1] || "{}");
             if (ev === "feedback") this.cb.onFeedback?.(data);
             else if (ev === "sentence") this.enqueue(data.text);
-            else if (ev === "done") { this.cb.onAiDone?.(data); }
+            else if (ev === "done") {
+              // teacher asked the learner to repeat a German phrase: recognise the next turn in German
+              this.practice = data.practice || null;
+              this.recLang = this.practice ? (data.target_lang || this.targetLang) : this.lang;
+              this.cb.onPractice?.(this.practice);
+              this.cb.onAiDone?.(data);
+            }
             else if (ev === "error") throw new Error(data.message);
           }
         }
@@ -279,34 +292,53 @@
     // ------------------------------------------------------------------ text-to-speech queue
     pickVoice() {
       if (!("speechSynthesis" in window)) return;
-      const vs = speechSynthesis.getVoices(); const L = this.lang;
-      this.voice = vs.find((v) => v.lang === L && /Natural|Online|Google/i.test(v.name))
+      const vs = speechSynthesis.getVoices();
+      const best = (L) => vs.find((v) => v.lang === L && /Natural|Online|Google/i.test(v.name))
         || vs.find((v) => v.lang === L) || vs.find((v) => v.lang?.startsWith(L.slice(0, 2))) || null;
+      this.voice = best(this.lang);
+      this.voiceTarget = best(this.targetLang);
+    }
+
+    // "We say <de>Hallo</de>. Now you: <practice>Hallo</practice>" -> English / German / English / German parts
+    segments(text) {
+      const out = []; const re = /<(de|practice)>([\s\S]*?)<\/\1>/g; let last = 0, m;
+      const strip = (s) => s.replace(/<\/?[a-z]+>/gi, "").replace(/^[\s.,;:!?]+/, "").trim();
+      const push = (say, lang, slow) => { say = strip(say); if (/[\p{L}\p{N}]/u.test(say)) out.push({ say, lang, slow }); };
+      while ((m = re.exec(text))) {
+        push(text.slice(last, m.index), this.lang, false);
+        push(m[2], this.targetLang, this.mode === "teacher"); // German a bit slower when it is being taught
+        last = re.lastIndex;
+      }
+      push(text.slice(last), this.lang, false);
+      return out;
     }
 
     enqueue(text, isOpening = false) {
-      this.queue.push(text);
+      const parts = this.segments(text);
+      parts.forEach((p, i) => this.queue.push({ ...p, caption: i === 0 ? text : null }));
       this.cb.onAiSentence?.(text, isOpening);
       if (!this.speakingNow) this.speakNext();
     }
 
     speakNext() {
       if (!this.active) return;
-      const text = this.queue.shift();
-      if (!text) {
+      const item = this.queue.shift();
+      if (!item) {
         this.speakingNow = false;
         if (this.streamDone !== false) this.listen();
         return;
       }
+      const text = item.say;
       if (!("speechSynthesis" in window)) { this.speakingNow = false; this.listen(); return; }
       this.speakingNow = true; this.setState("speaking");
       this.stopRecognition(true); // don't transcribe our own voice
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = this.lang; if (this.voice) u.voice = this.voice;
-      u.rate = parseFloat(document.getElementById("rate")?.value || this.rate);
+      const isTarget = item.lang !== this.lang;
+      u.lang = item.lang; const v = isTarget ? this.voiceTarget : this.voice; if (v) u.voice = v;
+      u.rate = parseFloat(document.getElementById("rate")?.value || this.rate) * (item.slow ? 0.85 : 1);
       u.onstart = () => {
         if (started) return; started = true;
-        this.cb.onCaption?.(text);
+        if (item.caption) this.cb.onCaption?.(item.caption);
         if (!this.firstAudioLogged && this.turnStartedAt) {
           this.firstAudioLogged = true; this.cb.onLatency?.(Math.round(performance.now() - this.turnStartedAt));
         }
@@ -339,7 +371,14 @@
 
     nudge(n) {
       const tips = this.o.session.scenario.tips || [];
-      const line = n === 0 ? "Kein Stress, nimm dir Zeit." : (tips.length ? `Du kannst zum Beispiel sagen: ${tips[Math.floor(Math.random() * tips.length)]}` : "Sag einfach etwas, ich helfe dir.");
+      let line;
+      if (this.mode === "teacher") {
+        line = n === 0 ? "Take your time, there's no rush."
+          : this.practice ? `Let's try it together. Listen: <practice>${this.practice}</practice>`
+          : `You can ask me, for example: ${tips[Math.floor(Math.random() * tips.length)] || "how do I say thank you?"}`;
+      } else {
+        line = n === 0 ? "Kein Stress, nimm dir Zeit." : (tips.length ? `Du kannst zum Beispiel sagen: ${tips[Math.floor(Math.random() * tips.length)]}` : "Sag einfach etwas, ich helfe dir.");
+      }
       this.cb.onNudge?.(line);
       this.streamDone = true; this.turnStartedAt = null;
       this.enqueue(line);

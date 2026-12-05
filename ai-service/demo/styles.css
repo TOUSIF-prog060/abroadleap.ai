@@ -272,3 +272,15 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
 
 .ai-label { background: #f0ebff; color: var(--violet); border-radius: 6px; padding: 1px 6px; font-weight: 600; }
 .msg-foot .handover { opacity: 1; background: #fff4e0; border: 1px solid #f4dfa6; border-radius: 8px; padding: 2px 8px; font-size: 12px; }
+
+/* v0.4 teacher mode: German inside English explanations, the phrase to repeat, book sources */
+.say-de { color: #4b2bbf; font-weight: 700; }
+.say-practice { color: #0b8a72; font-weight: 700; background: #e3f7f2; border-radius: 6px; padding: 0 5px; }
+.turn-fix.pron.ok { background: #eefaf6; border-color: #9fe3d2; }
+.turn-src { align-self: flex-start; font-size: 11.5px; margin: -2px 0 4px 4px; }
+.goal-chip.practice-chip { background: #e3f7f2; border-color: #9fe3d2; color: #0b8a72; }
+.teacher-hero { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; border: 2px solid #9fe3d2; background: #f3fcf9; margin-bottom: 22px; }
+.teacher-hero h3 { margin: 0 0 6px; }
+.teacher-hero p { margin: 0; max-width: 62ch; }
+button.big-btn { font-size: 16px; padding: 14px 22px; }
+.sub-head { margin: 0 0 10px; font-size: 16px; }

@@ -44,9 +44,37 @@ Report ─► "Say it" ─► speech recognition ─► /pronunciation-check (wo
 * **Short AI turns** (max 2 sentences, simple words for the level), always ending with something to answer.
 * **Clarity score** is labelled *indicative*: browser recognition confidence is not a pronunciation assessment.
 
+## Teacher mode (v0.4): explains in English, you repeat, it corrects
+The roleplays above speak only German. The `teacher` scenario (listed first) behaves like a human tutor instead:
+
+```
+Student: "How do I say good morning in German?"                        (recognised in English)
+Teacher: "In German we say Guten Morgen. The g in Morgen is hard, like in go. Now you try: Guten Morgen"
+Student: "guten morgan"                                                 (recognised in German)
+Teacher: "Almost! I didn't quite catch morgen. Tip: the r comes from the back of the throat. Try again: Guten Morgen"
+Student: "Guten Morgen"   ->   Teacher: "Perfect, Guten Morgen sounded right! ..."
+```
+
+* **Markup:** the reply wraps German in `<de>…</de>` and the phrase to repeat in `<practice>…</practice>`. The client
+  speaks English parts with an English voice and German parts with a German voice at 85 % speed
+  (`demo/voice.js` → `segments()`). The sentence splitter never cuts inside a tag.
+* **Listening language switches:** English (`speech_lang`) for questions; German (`target_lang`) for the next turn
+  whenever a `<practice>` phrase is pending (`done` event → `practice`).
+* **Checking the attempt:** `pronunciation_check` compares target and transcript word by word (`speaking/teacher.py`
+  → `evaluate`). Pass = every word heard (one slip allowed in phrases of 4+ words). Max 3 tries, then the phrase goes
+  to "practise again" in the report. A different sentence (3+ words, no match) is treated as a new question.
+* **Course books (RAG):** `POST /v1/speaking/sessions` takes `tutor_id`; each turn searches that tutor's sources
+  (same hybrid search as the text tutor) and the prompt teaches from them. The `feedback` event lists the sources.
+* **Offline mode:** without a working OpenAI key a built-in phrasebook (~25 everyday phrases with sound tips) keeps the
+  lesson working; the books are only used with a model.
+* **Limit:** browser speech recognition returns words, not sounds. A clearly wrong sound shows up as a wrong word and
+  is caught; a slight accent is not. Phoneme-level scoring needs a pronunciation-assessment service (see below).
+* **Loading books:** put files in `ai-service/books/`, run `scripts/ingest_books.py` (see `books/README.md`).
+
 ## Scenarios (prototype)
 | id | Level | Situation | Goals |
 |---|---|---|---|
+| `teacher` | A1–A2 | One-to-one lesson in English with Anna | ask, repeat, get corrected (teacher mode) |
 | `baeckerei` | A1 | Bakery in Munich | greet, order, ask price, say goodbye |
 | `arzttermin` | A2 | Phoning a doctor's practice | name, symptoms, appointment time, insurance |
 | `ausbildung_interview` | B1 | Nursing Ausbildung interview | introduce, motivation, experience, ask a question |

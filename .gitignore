@@ -6,3 +6,7 @@ ai-service/data/*.db*
 ai-service/.env
 .DS_Store
 .env
+
+# course books: often copyrighted, load them locally with scripts/ingest_books.py
+ai-service/books/*
+!ai-service/books/README.md

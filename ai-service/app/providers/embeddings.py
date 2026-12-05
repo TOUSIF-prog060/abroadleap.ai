@@ -14,10 +14,10 @@ import math
 import re
 import unicodedata
 
-import httpx
 import numpy as np
 
 from ..config import settings
+from . import http
 
 log = logging.getLogger("leaptutor.embed")
 
@@ -95,14 +95,14 @@ class OpenAIEmbeddings(EmbeddingProvider):
     async def embed(self, texts: list[str]) -> np.ndarray:
         out: list[list[float]] = []
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        async with httpx.AsyncClient(timeout=120) as client:
-            for i in range(0, len(texts), 96):
-                r = await client.post(
-                    f"{self.base_url}/embeddings", headers=headers,
-                    json={"model": self.model, "input": texts[i:i + 96]},
-                )
-                r.raise_for_status()
-                out.extend(d["embedding"] for d in sorted(r.json()["data"], key=lambda d: d["index"]))
+        client = http.client()  # pooled keep-alive connection: no TLS handshake per search query
+        for i in range(0, len(texts), 96):
+            r = await client.post(
+                f"{self.base_url}/embeddings", headers=headers,
+                json={"model": self.model, "input": texts[i:i + 96]}, timeout=120,
+            )
+            r.raise_for_status()
+            out.extend(d["embedding"] for d in sorted(r.json()["data"], key=lambda d: d["index"]))
         arr = np.asarray(out, dtype=np.float32)
         norms = np.linalg.norm(arr, axis=1, keepdims=True)
         return arr / np.where(norms == 0, 1, norms)

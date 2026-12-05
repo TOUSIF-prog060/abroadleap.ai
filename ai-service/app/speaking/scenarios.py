@@ -30,16 +30,30 @@ class Scenario:
     closing: str
     goals: tuple[Goal, ...] = field(default_factory=tuple)
     tips: tuple[str, ...] = field(default_factory=tuple)
+    mode: str = "roleplay"          # roleplay: speaks only German | teacher: explains in English (speaking/teacher.py)
+    target_lang: str = "de-DE"      # BCP-47 of the language being learned (German parts, repeat-after-me)
 
     def public(self) -> dict:
         return {
             "id": self.id, "title": self.title, "level": self.level, "language": self.language,
-            "speech_lang": self.speech_lang, "setting": self.setting, "persona": self.persona,
+            "speech_lang": self.speech_lang, "target_lang": self.target_lang, "mode": self.mode,
+            "setting": self.setting, "persona": self.persona,
             "goals": [{"id": g.id, "text": g.text} for g in self.goals], "tips": list(self.tips),
         }
 
 
 SCENARIOS: dict[str, Scenario] = {s.id: s for s in [
+    Scenario(
+        id="teacher", title="Learn with your teacher (English)", level="A1-A2", language="de", speech_lang="en-US",
+        mode="teacher",
+        setting="A one-to-one lesson. Ask in English how to say anything, then repeat it and get corrected.",
+        persona="Anna, a patient German teacher who explains in English.",
+        opening="Hi, I'm Anna, your German teacher. Ask me how to say anything in German, for example: "
+                "how do I say hello? I'll say it, you repeat it, and I'll help with your pronunciation.",
+        closing="Great work today. <de>Bis bald!</de>",
+        tips=("How do I say hello in German?", "How do I say thank you?", "How do I order a coffee?",
+              "How do I say excuse me?"),
+    ),
     Scenario(
         id="baeckerei", title="At the bakery (Beim Bäcker)", level="A1", language="de", speech_lang="de-DE",
         setting="A small bakery in Munich on a Saturday morning.",

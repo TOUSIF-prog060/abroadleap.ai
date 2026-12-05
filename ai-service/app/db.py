@@ -161,6 +161,7 @@ CREATE TABLE IF NOT EXISTS speaking_sessions (
   scenario_id TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'live',
   goals_state TEXT NOT NULL DEFAULT '{}',
+  state TEXT NOT NULL DEFAULT '{}',
   step INTEGER NOT NULL DEFAULT 0,
   report TEXT,
   started_at REAL NOT NULL,
@@ -251,6 +252,8 @@ _ADDED_COLUMNS = {
     "tutors": [("kb_version", "INTEGER NOT NULL DEFAULT 0")],
     "learner_errors": [("span", "TEXT"), ("fix", "TEXT")],
     "conversations": [("title", "TEXT"), ("last_message_at", "REAL"), ("message_count", "INTEGER NOT NULL DEFAULT 0")],
+    # v0.4: teacher mode keeps the phrase being practised, attempts, tutor (book library) and phrases learned
+    "speaking_sessions": [("state", "TEXT NOT NULL DEFAULT '{}'")],
 }
 
 

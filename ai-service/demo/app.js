@@ -7,6 +7,12 @@ const TENANT = "germanleap";
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Teacher replies mark German with <de>…</de> and the phrase to repeat with <practice>…</practice>:
+// escape everything first, then turn only those two tags back into styling.
+const renderSpoken = (s) => esc(s)
+  .replace(/&lt;practice&gt;([\s\S]*?)&lt;\/practice&gt;/g, '<b class="say-practice">$1</b>')
+  .replace(/&lt;de&gt;([\s\S]*?)&lt;\/de&gt;/g, '<b class="say-de">$1</b>')
+  .replace(/&lt;\/?(de|practice)&gt;/g, "");
 
 let me = { role: "student", id: "stu_aarav", name: "Aarav" };
 let conversationId = null;
@@ -298,7 +304,7 @@ async function loadScenarios() {
   if (session) return;
   $("#speechSupport").textContent = SR ? "🎙️ Hands-free voice works in this browser. Allow microphone access when asked."
     : "⚠️ This browser has no built-in speech recognition. Use Chrome or Edge for voice, or type your answers.";
-  const list = await api("/v1/speaking/scenarios");
+  const list = (await api("/v1/speaking/scenarios")).filter((s) => s.mode !== "teacher"); // teacher = big button above
   $("#scenarioGrid").innerHTML = list.map((s) => `
     <div class="card scenario" data-id="${s.id}">
       <span class="pill lvl">${esc(s.level)}</span>
@@ -316,6 +322,12 @@ function setStageStatus(st, label) {
   $("#orbToggle").textContent = st === "paused" ? "▶" : "⏸";
 }
 function renderGoals(state) {
+  if (session.scenario.mode === "teacher") {
+    $("#goalChips").innerHTML = session.practice
+      ? `<span class="goal-chip practice-chip">🎯 Now say: <b>${esc(session.practice)}</b> · listening in German</span>`
+      : `<span class="goal-chip">🧑‍🏫 Ask in English how to say anything · listening in English</span>`;
+    return;
+  }
   $("#goalChips").innerHTML = session.scenario.goals.length
     ? session.scenario.goals.map((g) => `<span class="goal-chip ${state[g.id] ? "done" : ""}">${state[g.id] ? "✓" : "○"} ${esc(g.text)}</span>`).join("")
     : `<span class="goal-chip">💬 Free conversation: talk about anything</span>`;
@@ -323,7 +335,8 @@ function renderGoals(state) {
 function addTurn(who, text, extra = "") {
   const d = document.createElement("div");
   d.className = `turn ${who}`;
-  d.innerHTML = `<span class="who">${who === "ai" ? "AI partner" : "You"}${extra}</span>${esc(text)}`;
+  const aiName = session?.scenario.mode === "teacher" ? "Teacher" : "AI partner";
+  d.innerHTML = `<span class="who">${who === "ai" ? aiName : "You"}${extra}</span>${who === "ai" ? renderSpoken(text) : esc(text)}`;
   $("#turns").appendChild(d); $("#turns").scrollTop = $("#turns").scrollHeight;
   return d;
 }
@@ -331,15 +344,22 @@ let currentAiTurn = null;
 
 async function startSession(id) {
   try {
-    session = await api("/v1/speaking/sessions", { method: "POST", body: JSON.stringify({ scenario_id: id }) });
+    // tutor_id: teacher mode teaches from this tutor's course books (ignored by roleplay scenarios)
+    session = await api("/v1/speaking/sessions", { method: "POST", body: JSON.stringify({ scenario_id: id, tutor_id: TUTOR_ID }) });
   } catch (e) { return toast(e.message); }
+  const isTeacher = session.scenario.mode === "teacher";
+  session.practice = null;
+  $("#speakInput").placeholder = isTeacher ? "Type a question in English, or the German phrase…" : "Type your answer in German…";
   $("#scenarioPicker").classList.add("hidden"); $("#reportView").classList.add("hidden"); $("#sessionView").classList.remove("hidden");
   $("#sessTitle").textContent = session.scenario.title;
   $("#sessPersona").textContent = session.scenario.persona;
   $("#turns").innerHTML = ""; $("#caption").innerHTML = "&nbsp;"; $("#latency").textContent = "⚡ –";
   $("#rate").value = /A1|A2/.test(session.scenario.level) ? "0.9" : "1";
   $("#tipList").innerHTML = session.scenario.tips.map((t) => `<li title="Click to hear it">🔈 ${esc(t)}</li>`).join("");
-  $$("#tipList li").forEach((li, i) => li.onclick = () => speak(session.scenario.tips[i], session.scenario.speech_lang));
+  // roleplay tips are German phrases to hear; teacher tips are questions, so clicking one asks it
+  $$("#tipList li").forEach((li, i) => li.onclick = () => isTeacher ? voice?.typed(session.scenario.tips[i])
+    : speak(session.scenario.tips[i], session.scenario.speech_lang));
+  if (isTeacher) $$("#tipList li").forEach((li) => li.title = "Click to ask the teacher");
   renderGoals(session.goals);
   currentAiTurn = null;
 
@@ -350,9 +370,9 @@ async function startSession(id) {
       onInterim: (t) => { $("#caption").innerHTML = `<span class="you">You:</span> ${esc(t)}`; },
       onUserText: (t, conf) => { addTurn("learner", t, conf != null ? ` · clarity ${Math.round(conf * 100)}%` : ""); currentAiTurn = null; },
       onFeedback: (d) => {
-        session.goals = d.goals; renderGoals(d.goals);
-        d.goals_completed_now.forEach((gid) => toast(`🎯 Goal reached: ${session.scenario.goals.find((g) => g.id === gid).text}`));
-        if (d.feedback.errors.length) {
+        if (d.goals) { session.goals = d.goals; renderGoals(d.goals); }
+        (d.goals_completed_now || []).forEach((gid) => toast(`🎯 Goal reached: ${session.scenario.goals.find((g) => g.id === gid).text}`));
+        if (d.feedback?.errors.length) {
           const e = d.feedback.errors[0];
           const f = document.createElement("div"); f.className = "turn-fix";
           f.innerHTML = `💡 <s>${esc(e.span)}</s> → <b>${esc(e.fix)}</b><br>${esc(e.explanation)}<div class="saved">🧬 saved to Learner Memory</div>`;
@@ -361,13 +381,28 @@ async function startSession(id) {
           clearTimeout(pop._h); pop._h = setTimeout(() => pop.classList.add("hidden"), 4500);
         }
         if (d.scene_complete) toast("🎉 All goals done! Say goodbye, then 'End & get report'.", 5000);
+        const p = d.pronunciation;
+        if (p && !p.off_topic) {   // teacher mode: result of the repeat-after-me attempt
+          const f = document.createElement("div"); f.className = `turn-fix pron ${p.passed ? "ok" : ""}`;
+          f.innerHTML = p.passed
+            ? `✅ <b>${esc(p.target)}</b>: well said!`
+            : `🗣️ Target: <b>${esc(p.target)}</b> · I heard: “${esc(p.heard)}”<br>${p.words.map((w) => `<span class="${w.ok ? "w-ok" : "w-bad"}">${esc(w.word)}</span>`).join(" ")}
+               <span class="muted"> · try ${p.attempt} of ${p.max_attempts}</span>`;
+          $("#turns").appendChild(f);
+        }
+        if (d.sources?.length) {
+          const s = document.createElement("div"); s.className = "turn-src small muted";
+          s.textContent = "📖 From your books: " + [...new Set(d.sources.map((x) => x.title + (x.page ? `, p. ${x.page}` : "")))].join(" · ");
+          $("#turns").appendChild(s);
+        }
       },
+      onPractice: (phrase) => { if (session) { session.practice = phrase; renderGoals(session.goals || {}); } },
       onAiSentence: (t) => {
         if (!currentAiTurn) currentAiTurn = addTurn("ai", t);
-        else currentAiTurn.innerHTML += " " + esc(t);
+        else currentAiTurn.innerHTML += " " + renderSpoken(t);
         $("#turns").scrollTop = $("#turns").scrollHeight;
       },
-      onCaption: (t) => { $("#caption").innerHTML = `<span class="ai">${esc(session?.scenario.persona.split(",")[0] || "AI")}:</span> ${esc(t)}`; },
+      onCaption: (t) => { $("#caption").innerHTML = `<span class="ai">${esc(session?.scenario.persona.split(",")[0] || "AI")}:</span> ${renderSpoken(t)}`; },
       onAiDone: () => {},
       onLatency: (ms) => { $("#latency").textContent = `⚡ ${ms} ms`; $("#latency").className = `lat-chip ${ms < 1200 ? "good" : ms < 2500 ? "ok" : "slow"}`; },
       onInterrupted: () => { currentAiTurn?.classList.add("cut"); currentAiTurn = null; },
@@ -379,6 +414,7 @@ async function startSession(id) {
   await voice.start(session.ai_text);
 }
 
+$("#startTeacher").onclick = () => startSession("teacher");
 $("#orb").onclick = () => voice?.togglePause();
 $("#orbToggle").onclick = () => voice?.togglePause();
 $("#muteBtn").onclick = () => {
@@ -397,11 +433,19 @@ $("#endSession").onclick = async () => {
   voice?.stop(); voice = null;
   const rep = await api(`/v1/speaking/sessions/${session.session_id}/end`, { method: "POST" });
   const lang = session.scenario.speech_lang;
+  const target = session.scenario.target_lang || lang;
+  const teach = session.scenario.mode === "teacher";
   session = null;
   $("#sessionView").classList.add("hidden"); $("#reportView").classList.remove("hidden");
+  const phraseList = (arr) => arr.map((p) => `<li><b>${esc(p)}</b> <button class="ghost" data-hear-phrase="${esc(p)}">🔊</button></li>`).join("");
   $("#reportBody").innerHTML = `
+    ${teach ? `
+    <h3>🗣️ Phrases you said correctly</h3>
+    ${rep.phrases_learned?.length ? `<ul>${phraseList(rep.phrases_learned)}</ul>` : "<p class='muted'>None yet. Ask the teacher for a phrase and repeat it.</p>"}
+    ${rep.phrases_to_review?.length ? `<h3>🔁 Practise these again</h3><ul>${phraseList(rep.phrases_to_review)}</ul>` : ""}` : ""}
     <div class="stats">
-      <div class="stat"><div class="v">${rep.goals_completed.length}/${rep.goals_completed.length + rep.goals_missed.length}</div><div class="l">scene goals</div></div>
+      ${teach ? `<div class="stat"><div class="v">${rep.phrases_learned?.length ?? 0}</div><div class="l">phrases learned</div></div>`
+        : `<div class="stat"><div class="v">${rep.goals_completed.length}/${rep.goals_completed.length + rep.goals_missed.length}</div><div class="l">scene goals</div></div>`}
       <div class="stat"><div class="v">${rep.words_spoken}</div><div class="l">words spoken</div></div>
       <div class="stat"><div class="v">${rep.learner_turns}</div><div class="l">your turns</div></div>
       <div class="stat"><div class="v">${rep.clarity_score ?? "–"}${rep.clarity_score != null ? "%" : ""}</div><div class="l">clarity (indicative)</div></div>
@@ -419,6 +463,7 @@ $("#endSession").onclick = async () => {
     <h3>🎯 Focus next</h3><p>${rep.focus_next.map(esc).join(", ") || "Keep practising!"}</p>
     ${rep.memory_headline ? `<p class="muted small">🧬 ${esc(rep.memory_headline)}</p>` : ""}
     <p class="muted small">${esc(rep.clarity_note)}</p>`;
+  $$("[data-hear-phrase]").forEach((b) => b.onclick = () => speak(b.dataset.hearPhrase, target));
   $$("[data-hear]").forEach((b) => b.onclick = () => speak(rep.corrections[+b.dataset.hear].better, lang));
   $$("[data-say]").forEach((b) => b.onclick = () => practiseSaying(rep.corrections[+b.dataset.say].better, `#pron-${b.dataset.say}`, lang));
 };
