@@ -26,7 +26,8 @@ def start(body: SpeakingStart, identity: Identity = Depends(get_identity)):
 
 @router.post("/sessions/{session_id}/turns", summary="Send the learner's transcribed turn, get the AI reply")
 async def turn(session_id: str, body: SpeakingTurn, identity: Identity = Depends(get_identity)):
-    return await engine.learner_turn(identity, session_id, body.text, body.confidence, body.alternatives)
+    return await engine.learner_turn(identity, session_id, body.text, body.confidence, body.alternatives,
+                                    {"speech_ms": body.speech_ms, "wait_ms": body.wait_ms})
 
 
 @router.post(
@@ -37,7 +38,7 @@ async def turn(session_id: str, body: SpeakingTurn, identity: Identity = Depends
 )
 async def turn_stream(session_id: str, body: SpeakingTurn, identity: Identity = Depends(get_identity)):
     gen = engine.learner_turn_stream(identity, session_id, body.text, body.confidence, body.interrupted,
-                                     body.alternatives)
+                                     body.alternatives, {"speech_ms": body.speech_ms, "wait_ms": body.wait_ms})
     first = await gen.__anext__()  # raise 404/409 as real HTTP errors before streaming starts
 
     async def stream():

@@ -71,10 +71,13 @@ class OfflineProvider(LLMProvider):
         text = req.fallback() if req.fallback else "I'm running in offline mode and can't answer that yet."
         stats.output_tokens = len(text.split())
         # Stream word by word so the UI behaves exactly like a real model.
+        # Spoken replies skip the typing effect: the voice needs whole sentences as fast as possible
+        # (on Windows each tiny sleep costs ~15 ms, which added ~0.5 s before the teacher started talking).
+        delay = 0 if (req.task or "").startswith("speaking") else self.delay_s
         for piece in re.findall(r"\S+\s*|\s+", text):
             yield piece
-            if self.delay_s:
-                await asyncio.sleep(self.delay_s)
+            if delay:
+                await asyncio.sleep(delay)
 
 
 REASONING_PREFIXES = ("gpt-5", "o1", "o3", "o4")

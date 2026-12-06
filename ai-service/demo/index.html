@@ -4,43 +4,50 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LeapTutor AI - Demo</title>
-  <link rel="stylesheet" href="styles.css?v=0.5.0" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=0.6.2" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="logo">L</div>
-      <div>
-        <div class="brand-name">LeapTutor <span class="ai">AI</span></div>
-        <div class="brand-sub">AI layer of AbroadLeap One / LeapOS</div>
-      </div>
-    </div>
-    <div class="topbar-right">
-      <span id="providerBadge" class="badge">checking AI...</span>
-      <label class="who">
-        <span>Viewing as</span>
-        <select id="identity">
-          <option value="student|stu_aarav|Aarav">Student · Aarav (2 weeks of history)</option>
-          <option value="student|stu_priya|Priya">Student · Priya (new learner)</option>
-          <option value="teacher|tch_anna|Frau Anna">Teacher · Anna</option>
-        </select>
-      </label>
-    </div>
-  </header>
-
   <div class="layout">
     <nav class="sidenav" id="nav">
-      <button data-view="chat" class="active"><span>💬</span> AI Tutor</button>
-      <button data-view="speaking"><span>🎙️</span> Speaking Room</button>
-      <button data-view="tests"><span>📝</span> Practice Tests</button>
-      <button data-view="memory"><span>🧬</span> Learner Memory</button>
-      <div class="nav-sep staff-only">Teacher</div>
-      <button data-view="studio" class="staff-only"><span>🛠️</span> Tutor Studio</button>
-      <button data-view="insights" class="staff-only"><span>📊</span> Class Insights</button>
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32"><path d="M9 7v13.5a4.5 4.5 0 0 0 4.5 4.5H23" /><path d="M17 7l6 6-6 6" /></svg>
+        </div>
+        <div>
+          <div class="brand-name">LeapTutor <span class="ai">AI</span></div>
+          <div class="brand-sub">AbroadLeap One · LeapOS</div>
+        </div>
+      </div>
+      <div class="nav-sep">Learn</div>
+      <button data-view="chat" class="active" data-icon="chat">AI Tutor</button>
+      <button data-view="speaking" data-icon="mic">Speaking Room</button>
+      <button data-view="tests" data-icon="test">Practice Tests</button>
+      <button data-view="memory" data-icon="memory">Learner Memory</button>
+      <div class="nav-sep staff-only">Teach</div>
+      <button data-view="studio" class="staff-only" data-icon="studio">Tutor Studio</button>
+      <button data-view="insights" class="staff-only" data-icon="insights">Class Insights</button>
       <div class="nav-foot">
         <a href="/docs" target="_blank">API docs (OpenAPI) ↗</a>
       </div>
     </nav>
+
+    <div class="main-col">
+    <header class="topbar">
+      <div class="crumb" id="crumb">AI Tutor</div>
+      <div class="topbar-right">
+        <span id="providerBadge" class="badge">checking AI...</span>
+        <label class="who">
+          <span class="avatar-sm" id="whoAvatar">A</span>
+          <select id="identity" aria-label="Viewing as">
+            <option value="student|stu_aarav|Aarav">Aarav · student (2 weeks of history)</option>
+            <option value="student|stu_priya|Priya">Priya · student (new learner)</option>
+            <option value="teacher|tch_anna|Frau Anna">Frau Anna · teacher</option>
+          </select>
+        </label>
+      </div>
+    </header>
 
     <main>
       <!-- ============ AI TUTOR CHAT ============ -->
@@ -54,7 +61,7 @@
               </div>
               <div class="head-actions">
                 <button class="ghost" id="newChat">New chat</button>
-                <button class="ghost" id="askTeacher" disabled>🙋 Ask my teacher</button>
+                <button class="ghost" id="askTeacher" disabled>Ask my teacher</button>
               </div>
             </div>
             <div class="messages" id="messages">
@@ -72,16 +79,16 @@
 
           <aside class="side">
             <div class="card">
-              <h3>🧬 What your tutor remembers</h3>
+              <h3>What your tutor remembers</h3>
               <div id="memoryMini" class="muted">Loading...</div>
               <button class="link" data-goto="memory">Open Learner Memory →</button>
             </div>
             <div class="card">
-              <h3>🕑 Past conversations</h3>
+              <h3>Past conversations</h3>
               <div id="convList" class="conv-list muted small">Loading…</div>
             </div>
             <div class="card">
-              <h3>📚 Course material used</h3>
+              <h3>Course material used</h3>
               <div id="sourcesPanel" class="muted small">Sources the tutor reads for each answer appear here.</div>
             </div>
           </aside>
@@ -93,16 +100,49 @@
         <div id="scenarioPicker">
           <div class="section-head">
             <h2>Speaking Room</h2>
+            <p class="muted">Talk out loud. Every conversation is analysed and turned into a report you can act on.</p>
           </div>
-          <div class="card teacher-hero">
-            <div>
-              <h3>🧑‍🏫 Your German teacher</h3>
-              <p>Ask in English, for example <b>"How do I order a coffee in German?"</b> She explains in English,
-                says it in German, you repeat it, and she corrects your pronunciation.</p>
+          <div class="teacher-hero">
+            <div class="hero-avatar" aria-hidden="true">
+              <svg viewBox="0 0 120 120">
+                <defs>
+                  <linearGradient id="avBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FDE68A"/><stop offset="1" stop-color="#F9A8D4"/></linearGradient>
+                  <linearGradient id="avTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4338CA"/><stop offset="1" stop-color="#6D28D9"/></linearGradient>
+                </defs>
+                <circle cx="60" cy="60" r="58" fill="url(#avBg)"/>
+                <path d="M22 112c4-22 20-34 38-34s34 12 38 34" fill="url(#avTop)"/>
+                <path d="M52 78l8 10 8-10" fill="#fff" opacity=".9"/>
+                <path d="M34 54c0-19 11-32 26-32s26 13 26 32c0 9-2 16-5 22l-4-14H43l-4 14c-3-6-5-13-5-22z" fill="#3B2A23"/>
+                <ellipse cx="60" cy="56" rx="17" ry="20" fill="#F2C7A5"/>
+                <path d="M43 50c5-1 12-6 16-12 4 6 12 10 18 11-1-12-8-19-17-19s-17 8-17 20z" fill="#3B2A23"/>
+                <circle cx="53" cy="57" r="2" fill="#2A1F1A"/><circle cx="67" cy="57" r="2" fill="#2A1F1A"/>
+                <path d="M54 66c3 3 9 3 12 0" stroke="#B4533C" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+                <circle cx="95" cy="92" r="17" fill="#0B1020" stroke="#fff" stroke-width="3"/>
+                <path d="M87 92h2M91 87v10M95 84v16M99 88v8M103 91v2" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+              </svg>
             </div>
-            <button class="primary big-btn" id="startTeacher">🎙️ Start lesson</button>
+            <div class="hero-body">
+              <div class="eyebrow">Your German teacher · Anna</div>
+              <h3>Ask in English. Learn to say it in German.</h3>
+              <p>Try <b>"How do I order a coffee in German?"</b> Anna explains in English, says it in German, you repeat it, and she corrects your pronunciation sound by sound.</p>
+              <div class="hero-feats">
+                <span data-icon="speech">Explains in English</span>
+                <span data-icon="mic">Listens to you</span>
+                <span data-icon="check">Corrects every sound</span>
+              </div>
+            </div>
+            <button class="hero-cta" id="startTeacher" data-icon="mic">Start lesson</button>
           </div>
-          <h3 class="sub-head">Roleplay practice <span class="muted small">(German only, for when you're ready to talk)</span></h3>
+
+          <div class="rp-head">
+            <div>
+              <h3 class="sub-head">Roleplay practice</h3>
+              <p class="muted small">Real-life scenes, German only. Reach the goals; your partner helps when you're stuck.</p>
+            </div>
+            <div class="seg" id="levelFilter" role="tablist">
+              <button class="on" data-level="all">All</button><button data-level="A1">A1</button><button data-level="A2">A2</button><button data-level="B1">B1</button>
+            </div>
+          </div>
           <div class="scenario-grid" id="scenarioGrid"></div>
           <p class="muted small" id="speechSupport"></p>
         </div>
@@ -116,8 +156,8 @@
                   <div class="muted" id="sessPersona"></div>
                 </div>
                 <div class="stage-actions">
-                  <span class="lat-chip" id="latency" title="Time from the end of your sentence to the AI's first spoken word">⚡ –</span>
-                  <button class="ghost" id="endSession">End & get report</button>
+                  <span class="lat-chip" id="latency" title="Time from the end of your sentence to the AI's first spoken word">– ms</span>
+                  <button class="primary" id="endSession">End &amp; see report</button>
                 </div>
               </div>
               <div class="goal-chips" id="goalChips"></div>
@@ -128,27 +168,27 @@
               <div class="stage-status" id="stageStatus">Starting…</div>
               <div class="caption" id="caption">&nbsp;</div>
               <div class="stage-controls">
-                <button class="round" id="muteBtn" title="Mute microphone">🎙️</button>
+                <button class="round" id="muteBtn" title="Mute microphone" data-icon="mic"></button>
                 <button class="round big" id="orbToggle" title="Pause / resume">⏸</button>
-                <button class="round" id="typeToggle" title="Type instead">⌨️</button>
+                <button class="round" id="typeToggle" title="Type instead" data-icon="keyboard"></button>
               </div>
               <form class="composer hidden" id="speakTypeForm">
                 <input id="speakInput" autocomplete="off" placeholder="Type your answer in German…" />
                 <button class="primary" type="submit">Send</button>
               </form>
-              <p class="small muted center" id="voiceHint"><b>You are talking to an AI practice partner.</b> Feedback is guidance, not an official score. Hands-free: just talk, and pause when you're done. Talk over the AI or tap the orb to interrupt. 🎧 Headphones work best.</p>
+              <p class="small muted center" id="voiceHint"><b>You are talking to an AI practice partner.</b> Feedback is guidance, not an official score. Hands-free: just talk and pause when you're done. Talk over the AI or tap the orb to interrupt. Headphones work best.</p>
             </div>
             <aside class="side">
               <div class="card transcript-card">
-                <h3>📝 Conversation</h3>
+                <h3>Conversation</h3>
                 <div class="turns" id="turns"></div>
               </div>
               <div class="card">
-                <h3>💡 Useful phrases</h3>
+                <h3>Useful phrases <span class="muted small">tap to hear</span></h3>
                 <ul id="tipList" class="tips"></ul>
               </div>
               <div class="card">
-                <h3>🔊 Voice settings</h3>
+                <h3>Voice settings</h3>
                 <label class="small">AI speaking speed <input type="range" id="rate" min="0.6" max="1.2" step="0.05" value="0.9" /></label>
                 <label class="small check-row"><input type="checkbox" id="bargeIn" checked /> Interrupt the AI by talking</label>
               </div>
@@ -157,10 +197,9 @@
         </div>
 
         <div id="reportView" class="hidden">
-          <div class="card report">
-            <div class="card-head">
-              <h2>Your speaking report</h2>
-              <button class="ghost" id="backToScenarios">Back to scenarios</button>
+          <div class="report">
+            <div class="report-top">
+              <button class="ghost" id="backToScenarios">← Back to Speaking Room</button>
             </div>
             <div id="reportBody"></div>
           </div>
@@ -193,26 +232,26 @@
         <div class="headline card" id="memHeadline"></div>
         <div class="memory-layout">
           <div class="card">
-            <div class="card-head"><h3>🧬 Error DNA</h3><span class="muted small">mastery per pattern</span></div>
+            <div class="card-head"><h3>Error DNA</h3><span class="muted small">mastery per pattern</span></div>
             <div id="dna"></div>
           </div>
           <div class="side">
             <div class="card drills-card">
-              <div class="card-head"><h3>⚡ My 2-minute practice</h3></div>
+              <div class="card-head"><h3>My 2-minute practice</h3></div>
               <p class="muted small">Built from <b>your own</b> past sentences and your weakest patterns.</p>
               <button class="primary" id="startDrills">Start practice</button>
               <div id="drillArea"></div>
             </div>
             <div class="card">
-              <div class="card-head"><h3>⚡ Live activity</h3><span class="live-dot" id="liveDot" title="Real-time connection">● live</span></div>
+              <div class="card-head"><h3>Live activity</h3><span class="live-dot" id="liveDot" title="Real-time connection">● live</span></div>
               <div id="liveFeed" class="live-feed small muted">Waiting for activity… Chat, speak or practise in another tab and watch this update instantly.</div>
             </div>
             <div class="card">
-              <h3>🗺️ Learning journey</h3>
+              <h3>Learning journey</h3>
               <div id="journey" class="journey small"></div>
             </div>
             <div class="card">
-              <h3>🕑 Recent mistakes</h3>
+              <h3>Recent mistakes</h3>
               <div id="timeline" class="timeline"></div>
             </div>
           </div>
@@ -258,7 +297,7 @@
           </div>
 
           <div class="card">
-            <h3>🙋 Questions for you <span class="pill" id="escCount">0</span></h3>
+            <h3>Questions for you <span class="pill" id="escCount">0</span></h3>
             <div id="escList" class="muted small">No open questions.</div>
           </div>
         </div>
@@ -279,9 +318,10 @@
         </div>
       </section>
     </main>
+    </div>
   </div>
   <div id="toast" class="toast hidden"></div>
-  <script src="voice.js?v=0.5.0"></script>
-  <script src="app.js?v=0.5.0"></script>
+  <script src="voice.js?v=0.6.2"></script>
+  <script src="app.js?v=0.6.2"></script>
 </body>
 </html>

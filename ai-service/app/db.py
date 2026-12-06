@@ -177,6 +177,7 @@ CREATE TABLE IF NOT EXISTS speaking_turns (
   speaker TEXT NOT NULL,          -- learner | ai
   text TEXT NOT NULL,
   confidence REAL,
+  meta TEXT NOT NULL DEFAULT '{}',
   created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_turns_session ON speaking_turns(session_id, created_at);
@@ -254,6 +255,8 @@ _ADDED_COLUMNS = {
     "conversations": [("title", "TEXT"), ("last_message_at", "REAL"), ("message_count", "INTEGER NOT NULL DEFAULT 0")],
     # v0.4: teacher mode keeps the phrase being practised, attempts, tutor (book library) and phrases learned
     "speaking_sessions": [("state", "TEXT NOT NULL DEFAULT '{}'")],
+    # v0.6: real per-turn measurements for the speaking report (timing, German share, goals, pronunciation)
+    "speaking_turns": [("meta", "TEXT NOT NULL DEFAULT '{}'")],
 }
 
 

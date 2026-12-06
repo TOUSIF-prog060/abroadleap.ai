@@ -14,6 +14,50 @@ const renderSpoken = (s) => esc(s)
   .replace(/&lt;de&gt;([\s\S]*?)&lt;\/de&gt;/g, '<b class="say-de">$1</b>')
   .replace(/&lt;\/?(de|practice)&gt;/g, "");
 
+// Line icons (24px grid, 1.8 stroke): one consistent set for navigation, scenes and the report.
+const ICONS = {
+  chat: "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z",
+  speech: "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z M8.5 10.5h7 M8.5 13.5h4.5",
+  mic: "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z M19 11a7 7 0 0 1-14 0 M12 18v3",
+  micoff: "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z M19 11a7 7 0 0 1-14 0 M12 18v3 M3 3l18 18",
+  test: "M9 3.5h6v3H9z M7 5H5v16h14V5h-2 M9 13l2 2 4-4",
+  memory: "M7 3c0 5 10 5 10 9s-10 4-10 9 M17 3c0 5-10 5-10 9s10 4 10 9 M8.5 7h7 M8.5 17h7",
+  studio: "M4 6h10 M18 6h2 M16 4v4 M4 12h4 M12 12h8 M10 10v4 M4 18h12 M18 16v4",
+  insights: "M4 20V11 M10 20V4 M16 20v-7 M21 20H3",
+  check: "M5 12.5l4.5 4.5L19 7",
+  keyboard: "M3 6h18v12H3z M6.5 10h1 M10.5 10h1 M14.5 10h1 M7 14h10",
+  speaker: "M4 9h4l5-4v14l-5-4H4z M16.5 8.5a5 5 0 0 1 0 7 M19 6a8.5 8.5 0 0 1 0 12",
+  arrow: "M5 12h14 M13 6l6 6-6 6",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0",
+  target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2",
+  bakery: "M4 11a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4c0 1.5-1 2-2 2v6H6v-6c-1 0-2-.5-2-2z M10 10v3 M14 10v3",
+  restaurant: "M7 3v8 M5 3v5a2 2 0 0 0 4 0V3 M7 11v10 M17 21V3c-2 1-3 4-3 7s1 3 3 3",
+  train: "M6 4h12a2 2 0 0 1 2 2v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V6a2 2 0 0 1 2-2z M4 11h16 M8 14.5h.01 M16 14.5h.01 M7 21l2-3 M17 21l-2-3",
+  hotel: "M3 19V6 M21 19v-6a3 3 0 0 0-3-3h-8v5 M3 15h18 M6.5 12h.01",
+  map: "M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
+  doctor: "M6 3v6a4 4 0 0 0 8 0V3 M10 13v3a5 5 0 0 0 10 0v-1.5 M20 14.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z",
+  pharmacy: "M10.5 20.5l10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7z M8.5 8.5l7 7",
+  home: "M3 11l9-7 9 7 M5 10v10h14V10 M10 20v-6h4v6",
+  building: "M3 21h18 M4 10h16 M12 3l8 5H4z M6 10v8 M10 10v8 M14 10v8 M18 10v8",
+  briefcase: "M4 7h16v12H4z M9 7V5h6v2 M4 12h16",
+  coffee: "M4 8h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z M17 9h1.5a2.5 2.5 0 0 1 0 5H17 M8 2.5V5 M12 2.5V5",
+  teacher: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0",
+  spark: "M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6 6l2.5 2.5 M15.5 15.5L18 18 M6 18l2.5-2.5 M15.5 8.5L18 6",
+  alert: "M12 3l9.5 17h-19z M12 10v4 M12 17.5h.01",
+  globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3 12h18 M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9z",
+  list: "M8 6h13 M8 12h13 M8 18h13 M3.5 6h.01 M3.5 12h.01 M3.5 18h.01",
+};
+const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name] || ICONS.chat}"/></svg>`;
+function hydrateIcons(root = document) {
+  root.querySelectorAll("[data-icon]").forEach((el) => {
+    if (el.querySelector(":scope > svg.i")) return;
+    el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon));
+  });
+}
+const VIEW_TITLES = { chat: "AI Tutor", speaking: "Speaking Room", tests: "Practice Tests", memory: "Learner Memory",
+  studio: "Tutor Studio", insights: "Class Insights" };
+
 let me = { role: "student", id: "stu_aarav", name: "Aarav" };
 let conversationId = null;
 let providerName = "offline";
@@ -44,6 +88,7 @@ const exampleHtml = (e) => e.span && e.fix
 function show(view) {
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
   $$("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  $("#crumb").textContent = VIEW_TITLES[view] || "";
   if (view === "memory") loadMemory();
   if (view === "studio") loadStudio();
   if (view === "insights") loadInsights();
@@ -64,6 +109,7 @@ $("#identity").addEventListener("change", (e) => {
 });
 function applyRole() {
   $$(".staff-only").forEach((el) => el.classList.toggle("hidden", me.role === "student"));
+  $("#whoAvatar").textContent = (me.name.replace(/^Frau /, "")[0] || "?").toUpperCase();
 }
 
 async function loadHealth() {
@@ -300,21 +346,38 @@ function speak(text, lang = "de-DE") {   // used by the report's "Hear it" and p
   });
 }
 
+let scenarioList = [], levelFilter = "all";
 async function loadScenarios() {
   if (session) return;
-  $("#speechSupport").textContent = SR ? "🎙️ Hands-free voice works in this browser. Allow microphone access when asked."
-    : "⚠️ This browser has no built-in speech recognition. Use Chrome or Edge for voice, or type your answers.";
-  const list = (await api("/v1/speaking/scenarios")).filter((s) => s.mode !== "teacher"); // teacher = big button above
-  $("#scenarioGrid").innerHTML = list.map((s) => `
-    <div class="card scenario" data-id="${s.id}">
-      <span class="pill lvl">${esc(s.level)}</span>
-      <h3>${esc(s.title)}</h3>
-      <p>${esc(s.setting)}</p>
-      <p><b>You talk to:</b> ${esc(s.persona)}</p>
-      <p class="small">${s.goals.length ? `🎯 ${s.goals.length} goals` : "Open conversation"}</p>
-    </div>`).join("");
-  $$(".scenario").forEach((c) => c.onclick = () => startSession(c.dataset.id));
+  $("#speechSupport").textContent = SR ? "Hands-free voice works in this browser. Allow microphone access when asked."
+    : "This browser has no built-in speech recognition. Use Chrome or Edge for voice, or type your answers.";
+  scenarioList = (await api("/v1/speaking/scenarios")).filter((s) => s.mode !== "teacher"); // teacher = hero above
+  renderScenarios();
 }
+function renderScenarios() {
+  const list = scenarioList.filter((s) => levelFilter === "all" || s.level === levelFilter || s.level.includes(levelFilter) && s.level.includes("-"));
+  const lvlClass = (l) => (/^(A1|A2|B1)$/.test(l) ? `lvl-${l}` : "lvl-mix");
+  $("#scenarioGrid").innerHTML = list.map((s) => `
+    <div class="scenario ${lvlClass(s.level)}" data-id="${s.id}" tabindex="0" role="button" aria-label="Start ${esc(s.title)}">
+      <div class="sc-top"><div class="sc-icon">${icon(s.icon)}</div><span class="lvl-badge">${esc(s.level)} · ${s.minutes || 5} min</span></div>
+      <h3>${esc(s.title)}</h3>
+      <p class="setting">${esc(s.setting)}</p>
+      <div class="sc-meta">
+        <span>${icon("user")}${esc(s.persona.split(",")[0])}</span>
+        <span>${icon("target")}${s.goals.length ? `${s.goals.length} goals` : "Open chat"}</span>
+        <span class="sc-go">Start ${icon("arrow")}</span>
+      </div>
+    </div>`).join("");
+  $$(".scenario").forEach((c) => {
+    c.onclick = () => startSession(c.dataset.id);
+    c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); startSession(c.dataset.id); } };
+  });
+}
+$$("#levelFilter button").forEach((b) => b.onclick = () => {
+  levelFilter = b.dataset.level;
+  $$("#levelFilter button").forEach((x) => x.classList.toggle("on", x === b));
+  renderScenarios();
+});
 
 function setStageStatus(st, label) {
   $("#stageStatus").textContent = label || "";
@@ -324,19 +387,19 @@ function setStageStatus(st, label) {
 function renderGoals(state) {
   if (session.scenario.mode === "teacher") {
     $("#goalChips").innerHTML = session.practice
-      ? `<span class="goal-chip practice-chip">🎯 Now say: <b>${esc(session.practice)}</b> · listening in German</span>`
-      : `<span class="goal-chip">🧑‍🏫 Ask in English how to say anything · listening in English</span>`;
+      ? `<span class="goal-chip practice-chip">${icon("mic")} Now say: <b>${esc(session.practice)}</b> · listening in German</span>`
+      : `<span class="goal-chip">${icon("speech")} Ask in English how to say anything · listening in English</span>`;
     return;
   }
   $("#goalChips").innerHTML = session.scenario.goals.length
-    ? session.scenario.goals.map((g) => `<span class="goal-chip ${state[g.id] ? "done" : ""}">${state[g.id] ? "✓" : "○"} ${esc(g.text)}</span>`).join("")
-    : `<span class="goal-chip">💬 Free conversation: talk about anything</span>`;
+    ? session.scenario.goals.map((g) => `<span class="goal-chip ${state[g.id] ? "done" : ""}" title="${esc(g.say ? "You could say: " + g.say : "")}"><span class="dot"></span>${esc(g.text)}</span>`).join("")
+    : `<span class="goal-chip">${icon("chat")} Free conversation: talk about anything</span>`;
 }
 function addTurn(who, text, extra = "") {
   const d = document.createElement("div");
   d.className = `turn ${who}`;
   const aiName = session?.scenario.mode === "teacher" ? "Teacher" : "AI partner";
-  d.innerHTML = `<span class="who">${who === "ai" ? aiName : "You"}${extra}</span>${who === "ai" ? renderSpoken(text) : esc(text)}`;
+  d.innerHTML = `<span class="spk">${who === "ai" ? aiName : "You"}${extra}</span>${who === "ai" ? renderSpoken(text) : esc(text)}`;
   $("#turns").appendChild(d); $("#turns").scrollTop = $("#turns").scrollHeight;
   return d;
 }
@@ -353,9 +416,9 @@ async function startSession(id) {
   $("#scenarioPicker").classList.add("hidden"); $("#reportView").classList.add("hidden"); $("#sessionView").classList.remove("hidden");
   $("#sessTitle").textContent = session.scenario.title;
   $("#sessPersona").textContent = session.scenario.persona;
-  $("#turns").innerHTML = ""; $("#caption").innerHTML = "&nbsp;"; $("#latency").textContent = "⚡ –";
+  $("#turns").innerHTML = ""; $("#caption").innerHTML = "&nbsp;"; $("#latency").textContent = "– ms"; $("#latency").className = "lat-chip";
   $("#rate").value = /A1|A2/.test(session.scenario.level) ? "0.9" : "1";
-  $("#tipList").innerHTML = session.scenario.tips.map((t) => `<li title="Click to hear it">🔈 ${esc(t)}</li>`).join("");
+  $("#tipList").innerHTML = session.scenario.tips.map((t) => `<li title="Click to hear it">${icon(isTeacher ? "speech" : "speaker")}${esc(t)}</li>`).join("");
   // roleplay tips are German phrases to hear; teacher tips are questions, so clicking one asks it
   $$("#tipList li").forEach((li, i) => li.onclick = () => isTeacher ? voice?.typed(session.scenario.tips[i])
     : speak(session.scenario.tips[i], session.scenario.speech_lang));
@@ -371,6 +434,17 @@ async function startSession(id) {
       onUserText: (t, conf) => { addTurn("learner", t, conf != null ? ` · clarity ${Math.round(conf * 100)}%` : ""); currentAiTurn = null; },
       onFeedback: (d) => {
         if (d.goals) { session.goals = d.goals; renderGoals(d.goals); }
+        // the understanding layer picked a different recognition alternative: show what it went with
+        const lastYou = [...$$("#turns .turn.learner")].pop();
+        if (d.heard && lastYou && !lastYou.textContent.endsWith(d.heard)) {
+          const n = document.createElement("div"); n.className = "turn-note";
+          n.textContent = `understood as “${d.heard}”`; $("#turns").appendChild(n);
+        }
+        if (d.understood?.english) {
+          const n = document.createElement("div"); n.className = "turn-fix help";
+          n.innerHTML = "That was English. Try the sentence your partner suggests, in German.";
+          $("#turns").appendChild(n);
+        }
         (d.goals_completed_now || []).forEach((gid) => toast(`🎯 Goal reached: ${session.scenario.goals.find((g) => g.id === gid).text}`));
         if (d.feedback?.errors.length) {
           const e = d.feedback.errors[0];
@@ -407,12 +481,14 @@ async function startSession(id) {
       },
       onCaption: (t) => { $("#caption").innerHTML = `<span class="ai">${esc(session?.scenario.persona.split(",")[0] || "AI")}:</span> ${renderSpoken(t)}`; },
       onAiDone: () => {},
-      onLatency: (ms) => { $("#latency").textContent = `⚡ ${ms} ms`; $("#latency").className = `lat-chip ${ms < 1200 ? "good" : ms < 2500 ? "ok" : "slow"}`; },
+      onLatency: (ms) => { $("#latency").textContent = `${ms} ms to reply`; $("#latency").className = `lat-chip ${ms < 1200 ? "good" : ms < 2500 ? "ok" : "slow"}`; },
       onInterrupted: () => { currentAiTurn?.classList.add("cut"); currentAiTurn = null; },
       onNudge: () => { currentAiTurn = null; },
       onError: (m) => toast(m, 4500),
     },
   });
+  // teacher lesson: Anna must finish the phrase (her own voice from the speakers used to cut her off); tap the orb to stop her
+  $("#bargeIn").checked = !isTeacher;
   voice.bargeEnabled = $("#bargeIn").checked;
   await voice.start(session.ai_text);
 }
@@ -422,7 +498,7 @@ $("#orb").onclick = () => voice?.togglePause();
 $("#orbToggle").onclick = () => voice?.togglePause();
 $("#muteBtn").onclick = () => {
   if (!voice) return; voice.setMuted(!voice.muted);
-  $("#muteBtn").textContent = voice.muted ? "🔇" : "🎙️"; $("#muteBtn").classList.toggle("off", voice.muted);
+  $("#muteBtn").innerHTML = icon(voice.muted ? "micoff" : "mic"); $("#muteBtn").classList.toggle("off", voice.muted);
 };
 $("#typeToggle").onclick = () => { $("#speakTypeForm").classList.toggle("hidden"); $("#speakInput").focus(); };
 $("#bargeIn").onchange = (e) => { if (voice) voice.bargeEnabled = e.target.checked; };
@@ -440,36 +516,124 @@ $("#endSession").onclick = async () => {
   const teach = session.scenario.mode === "teacher";
   session = null;
   $("#sessionView").classList.add("hidden"); $("#reportView").classList.remove("hidden");
-  const phraseList = (arr) => arr.map((p) => `<li><b>${esc(p)}</b> <button class="ghost" data-hear-phrase="${esc(p)}">🔊</button></li>`).join("");
+  renderReport(rep, { lang, target, teach });
+};
+
+// The report shows only numbers measured in this session (see app/speaking/report.py for how each is computed).
+function renderReport(rep, { lang, target, teach }) {
+  const m = rep.metrics || {}, sc = rep.score || {}, comp = sc.components || {};
+  const overall = sc.overall ?? null;
+  const C = 2 * Math.PI * 54;
+  const dur = rep.duration_s >= 60 ? `${Math.floor(rep.duration_s / 60)} min ${rep.duration_s % 60} s` : `${rep.duration_s} s`;
+  const delta = sc.delta == null ? "" : `<span class="delta ${sc.delta > 0 ? "up" : sc.delta < 0 ? "down" : "same"}">${sc.delta > 0 ? "▲" : sc.delta < 0 ? "▼" : "="} ${Math.abs(sc.delta)} vs last time (${sc.previous})</span>`;
+  const compLabel = { accuracy: teach ? "Pronunciation" : "Accuracy", goals: teach ? "Phrases" : "Goals", fluency: "Fluency", german: teach ? "Word accuracy" : "German use" };
+  const tile = (v, l, s = "", cls = "") => `<div class="tile ${cls}"><div class="v">${v}</div><div class="l">${l}</div>${s ? `<div class="s">${s}</div>` : ""}</div>`;
+  const na = (v, unit = "") => (v == null ? "–" : `${v}${unit ? `<small>${unit}</small>` : ""}`);
+  const maxType = Math.max(1, ...(m.by_type || []).map((t) => t.count));
+
+  const tiles = teach ? [
+    tile(rep.phrases_learned?.length ?? 0, "phrases said correctly", `${m.phrases_tried ?? 0} tried · ${m.attempts ?? 0} attempts`, "good"),
+    tile(na(m.first_try_pct, "%"), "right on the first try"),
+    tile((m.sounds_to_fix || []).length, "sounds to work on", (m.sounds_to_fix || []).map((s) => s.sound).slice(0, 3).join(", "), (m.sounds_to_fix || []).length ? "bad" : ""),
+    tile(na(m.avg_response_s, "s"), "avg. time to start speaking"),
+  ] : [
+    tile(m.mistakes ?? 0, "grammar mistakes", `${m.mistakes_per_100_words ?? 0} per 100 words`, m.mistakes ? "bad" : "good"),
+    tile(na(m.error_free_pct, "%"), "sentences without a mistake", `${m.error_free_turns ?? 0} of ${rep.learner_turns}`),
+    tile(`${m.goals_done ?? 0}<small>/${m.goals_total ?? 0}</small>`, "scene goals reached"),
+    tile(na(m.german_pct, "%"), "spoken in German", m.english_turns ? `${m.english_turns} turn(s) in English` : "no English"),
+  ];
+  const tiles2 = [
+    tile(m.words ?? rep.words_spoken, "words spoken", `${m.unique_words ?? 0} different words`),
+    tile(na(m.words_per_minute), "words per minute", m.words_per_minute ? "natural pace is 80–120" : "speak with the mic to measure"),
+    tile(na(m.avg_response_s, "s"), "avg. response time", "from the AI's last word to yours"),
+    tile(na(m.avg_words_per_turn), "words per answer", `longest: ${m.longest_turn_words ?? 0} words`),
+  ];
+
   $("#reportBody").innerHTML = `
-    ${teach ? `
-    <h3>🗣️ Phrases you said correctly</h3>
-    ${rep.phrases_learned?.length ? `<ul>${phraseList(rep.phrases_learned)}</ul>` : "<p class='muted'>None yet. Ask the teacher for a phrase and repeat it.</p>"}
-    ${rep.phrases_to_review?.length ? `<h3>🔁 Practise these again</h3><ul>${phraseList(rep.phrases_to_review)}</ul>` : ""}` : ""}
-    <div class="stats">
-      ${teach ? `<div class="stat"><div class="v">${rep.phrases_learned?.length ?? 0}</div><div class="l">phrases learned</div></div>`
-        : `<div class="stat"><div class="v">${rep.goals_completed.length}/${rep.goals_completed.length + rep.goals_missed.length}</div><div class="l">scene goals</div></div>`}
-      <div class="stat"><div class="v">${rep.words_spoken}</div><div class="l">words spoken</div></div>
-      <div class="stat"><div class="v">${rep.learner_turns}</div><div class="l">your turns</div></div>
-      <div class="stat"><div class="v">${rep.clarity_score ?? "–"}${rep.clarity_score != null ? "%" : ""}</div><div class="l">clarity (indicative)</div></div>
+    <div class="rep-hero">
+      <div class="ring">
+        <svg viewBox="0 0 120 120"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a5b4fc"/><stop offset="1" stop-color="#f0abfc"/></linearGradient></defs>
+          <circle class="track" cx="60" cy="60" r="54" fill="none" stroke-width="10"/>
+          <circle class="val" id="ringVal" cx="60" cy="60" r="54" fill="none" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg>
+        <div class="num"><div><b>${overall ?? "–"}</b><span>score</span></div></div>
+      </div>
+      <div class="rep-title">
+        <div class="eyebrow">Speaking report · ${esc(rep.level)}</div>
+        <h2>${esc(rep.scenario)}</h2>
+        <p>${rep.learner_turns} turns · ${dur}${m.speaking_time_s ? ` · you spoke for ${m.speaking_time_s} s` : ""}</p>
+        ${delta}
+      </div>
+      <div class="comp">${Object.keys(compLabel).map((k) => `
+        <div class="comp-row"><span>${compLabel[k]} <span class="w">${Math.round((sc.weights?.[k] || 0) * 100)}%</span></span>
+          <div class="bar"><div style="width:0%" data-w="${comp[k] ?? 0}"></div></div><b>${comp[k] ?? "–"}</b></div>`).join("")}
+      </div>
     </div>
-    <h3>✅ What went well</h3><ul>${rep.strengths.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
-    <h3>🛠️ Corrections from this conversation</h3>
-    ${rep.corrections.length ? rep.corrections.map((c, i) => `
-      <div class="corr">
-        <div><s style="color:var(--red)">${esc(c.you_said)}</s></div>
-        <div><b style="color:var(--mint)">${esc(c.better)}</b></div>
-        <div class="muted small">${esc(c.why)}</div>
-        <div class="row2"><button class="ghost" data-hear="${i}">🔊 Hear it</button><button class="ghost" data-say="${i}">🎙️ Say it</button></div>
-        <div class="pron" id="pron-${i}"></div>
-      </div>`).join("") : "<p class='muted'>No mistakes detected. Sehr gut!</p>"}
-    <h3>🎯 Focus next</h3><p>${rep.focus_next.map(esc).join(", ") || "Keep practising!"}</p>
-    ${rep.memory_headline ? `<p class="muted small">🧬 ${esc(rep.memory_headline)}</p>` : ""}
-    <p class="muted small">${esc(rep.clarity_note)}</p>`;
+    <div class="tiles">${tiles.join("")}</div>
+    <div class="tiles">${tiles2.join("")}</div>
+    <div class="rep-grid">
+      <div class="side">
+        ${teach ? `
+        <div class="card"><h3>${icon("check")} Phrases you said correctly <span class="count">${rep.phrases_learned?.length ?? 0}</span></h3>
+          ${rep.phrases_learned?.length ? `<ul class="phrase-list">${rep.phrases_learned.map((p) => `<li>${esc(p)}<button class="icon-btn" data-hear-phrase="${esc(p)}" title="Hear it">${icon("speaker")}</button></li>`).join("")}</ul>` : "<p class='muted'>None yet. Ask the teacher for a phrase and repeat it.</p>"}
+          ${rep.phrases_to_review?.length ? `<h3 style="margin-top:16px">Practise these again</h3><ul class="phrase-list review">${rep.phrases_to_review.map((p) => `<li>${esc(p)}<button class="icon-btn" data-hear-phrase="${esc(p)}" title="Hear it">${icon("speaker")}</button></li>`).join("")}</ul>` : ""}
+        </div>
+        <div class="card"><h3>${icon("mic")} Sounds to work on <span class="count">${(m.sounds_to_fix || []).length}</span></h3>
+          ${(m.sounds_to_fix || []).length ? m.sounds_to_fix.map((s) => `<div class="mt-row"><div class="mt-top"><span>${esc(s.sound)}</span><span class="n">${s.count}×</span></div><div class="mt-rule">${esc(s.tip)}</div></div>`).join("") : "<p class='muted'>No sound needed correcting. Sehr gut!</p>"}
+        </div>` : `
+        <div class="card"><h3>${icon("alert")} Mistakes by type <span class="count">${m.mistakes ?? 0} total</span></h3>
+          ${(m.by_type || []).length ? m.by_type.map((t) => `
+            <div class="mt-row">
+              <div class="mt-top"><span>${esc(t.label)}</span><span class="n">${t.count}×</span></div>
+              <div class="bar"><div style="width:${(100 * t.count) / maxType}%"></div></div>
+              <div class="mt-rule">${esc(t.rule)}</div>
+              <div class="ex-pair"><s>${esc(t.example.you_said)}</s><b>${esc(t.example.better)}</b></div>
+            </div>`).join("") : "<p class='muted'>No grammar mistakes detected in this conversation. Sehr gut!</p>"}
+        </div>`}
+        <div class="card"><h3>${icon("list")} Turn by turn <span class="count">${(rep.turn_review || []).length} turns</span></h3>
+          <div class="tr-list">${(rep.turn_review || []).map((t) => `
+            <div class="tr ${t.mistakes.length || (t.pron && !t.pron.passed) ? "has-err" : ""}">
+              <div class="tr-text">${esc(t.text)}</div>
+              <div class="tr-tags">
+                ${t.mistakes.length ? `<span class="tag err">${t.mistakes.length} mistake${t.mistakes.length > 1 ? "s" : ""}</span>` : (t.pron ? "" : `<span class="tag ok">no mistakes</span>`)}
+                ${t.pron ? `<span class="tag ${t.pron.passed ? "ok" : "err"}">${t.pron.passed ? "said right" : "try again"} · ${esc(t.pron.target)}</span>` : ""}
+                ${t.goals.map((g) => `<span class="tag goal">goal: ${esc(g)}</span>`).join("")}
+                ${t.english ? `<span class="tag en">English</span>` : ""}${t.help ? `<span class="tag en">asked for help</span>` : ""}
+                ${t.speech_s ? `<span class="tag">${t.speech_s} s</span>` : ""}<span class="tag">${t.words} words</span>
+              </div>
+              ${t.mistakes.map((x) => `<div class="ex-pair"><s>${esc(x.you_said)}</s><b>${esc(x.better)}</b><span class="tr-why">${esc(x.label)}: ${esc(x.why)}</span></div>`).join("")}
+              ${t.pron?.fixes?.length ? t.pron.fixes.map((f) => `<div class="ex-pair"><span><b>${esc(f.word)}</b>${f.heard ? ` · you said “${esc(f.heard)}”` : ""}</span><span class="tr-why">${esc(f.tip)}</span></div>`).join("") : ""}
+            </div>`).join("") || "<p class='muted'>No turns recorded.</p>"}</div>
+        </div>
+      </div>
+      <div class="side">
+        <div class="card"><h3>${icon("target")} Fix next</h3>
+          ${(rep.fix_next || []).length ? rep.fix_next.map((f, i) => `
+            <div class="fix-item"><span class="k">${i + 1}</span><div>
+              <div class="t">${esc(f.what)}${f.count ? ` <span class="muted small">· ${f.count}×</span>` : ""}</div>
+              <div class="h">${esc(f.how)}</div>
+              ${f.example ? `<div class="e">${esc(f.example)}</div>` : ""}</div></div>`).join("") : "<p class='muted'>Nothing to fix from this session. Try a harder scene!</p>"}
+        </div>
+        <div class="card"><h3>${icon("check")} What went well</h3>
+          <ul class="strengths">${rep.strengths.map((s) => `<li>${icon("check")}<span>${esc(s)}</span></li>`).join("")}</ul>
+        </div>
+        ${rep.corrections?.length ? `<div class="card"><h3>${icon("speaker")} Practise the corrections</h3>
+          ${rep.corrections.map((c, i) => rep.corrections.findIndex((x) => x.better === c.better) !== i ? "" : `
+            <div class="corr"><div class="ex-pair"><s>${esc(c.you_said)}</s><b>${esc(c.better)}</b></div>
+              <div class="row2"><button class="ghost" data-hear="${i}">Hear it</button><button class="ghost" data-say="${i}">Say it</button></div>
+              <div class="pron" id="pron-${i}"></div></div>`).join("")}</div>` : ""}
+        ${rep.memory_headline ? `<div class="card"><h3>${icon("memory")} Learner Memory</h3><p class="muted small" style="margin:0">${esc(rep.memory_headline)}</p></div>` : ""}
+      </div>
+    </div>
+    <p class="rep-note">${esc(sc.note || "")} Clarity from speech recognition: ${rep.clarity_score ?? "–"}${rep.clarity_score != null ? "%" : ""} (${esc(rep.clarity_note)})</p>`;
+  requestAnimationFrame(() => {
+    const v = $("#ringVal"); if (v && overall != null) v.style.strokeDashoffset = String(C * (1 - overall / 100));
+    $$(".comp-row .bar > div").forEach((d) => { d.style.width = `${d.dataset.w}%`; });
+  });
   $$("[data-hear-phrase]").forEach((b) => b.onclick = () => speak(b.dataset.hearPhrase, target));
   $$("[data-hear]").forEach((b) => b.onclick = () => speak(rep.corrections[+b.dataset.hear].better, lang));
   $$("[data-say]").forEach((b) => b.onclick = () => practiseSaying(rep.corrections[+b.dataset.say].better, `#pron-${b.dataset.say}`, lang));
-};
+  $("#reportView").scrollIntoView({ behavior: "smooth", block: "start" });
+}
 $("#backToScenarios").onclick = () => { $("#reportView").classList.add("hidden"); $("#scenarioPicker").classList.remove("hidden"); loadScenarios(); };
 
 function practiseSaying(target, outSel, lang) {
@@ -733,6 +897,7 @@ async function loadInsights() {
 }
 
 // ---------------------------------------------------------------- boot
+hydrateIcons();
 applyRole();
 loadHealth();
 loadTutorHeader();

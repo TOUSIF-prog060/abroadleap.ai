@@ -18,22 +18,30 @@ from ..providers.llm import LLMRequest, StreamStats, get_llm, stream_llm
 from ..security import Identity
 from ..tutor.engine import load_tutor
 from ..tutor.prompts import format_sources
-from . import offline_teacher, pronounce, teacher
-from .scenarios import FREE_TALK_QUESTIONS, SCENARIOS, Scenario
+from . import offline_teacher, pronounce, roleplay, teacher, understand
+from . import report as speaking_report
+from .scenarios import SCENARIOS, Scenario
 
+# Static part first, per-turn part last: OpenAI caches a repeated prompt prefix, which cuts time-to-first-word.
 SPEAK_SYSTEM = """You are {persona} Scene: {setting}
-You are talking with a {level} learner of German. This is SPOKEN conversation: everything you write is read aloud.
-- Speak ONLY German. Max 2 short sentences. Simple words for {level}. No lists, emojis, brackets or markdown.
-- Stay in character. End your turn with something the learner can answer.
-- Correction style: RECAST. If the learner made a mistake, repeat their idea correctly inside your natural reply
-  (never say "wrong"). Verified mistakes in the last turn: {detected}
-- If the learner says they don't understand or uses English, repeat more slowly with simpler words.
-- Scene goals for the learner (never read them out). Still open: {open_goals}
-  {next_hint}
+You are talking with a {level} learner of German in a SPOKEN roleplay. Everything you write is read aloud.
+
+How you speak
+- ONLY German. Max 2 short sentences, simple words for {level}. No lists, emojis, brackets or markdown.
+- Stay in character. React to what the learner actually said before moving on. End with something they can answer.
+- Correction style: RECAST. Repeat their idea correctly inside your natural reply; never say "falsch" or "wrong".
+- Their words come from speech recognition: no punctuation, sometimes a wrong or missing word. Guess the most likely
+  meaning from the scene. A sentence that starts with a W-word or a verb is usually a question: answer it.
+- If they use English, are stuck, or ask you to repeat: answer slowly in very simple German and offer one short
+  sentence they could say.
+- Lead the scene toward the open goals one at a time, naturally. Never read the goals out.
+
+This turn
+- What the learner meant: {signals}
+- Verified grammar slips in their last sentence: {detected}
+- Open goals: {open_goals}
+- {next_hint}
 - Learner memory (weak points to gently practise): {memory}"""
-
-
-PHRASE_RECAST = {"accusative_masculine", "dative_preposition", "nach_zu_hause", "dative_feeling"}
 
 
 def _scenario(scenario_id: str) -> Scenario:
@@ -66,13 +74,27 @@ def start_session(identity: Identity, scenario_id: str, tutor_id: str | None = N
             "returning": bool(past)}
 
 
-def _add_turn(identity: Identity, session_id: str, speaker: str, text: str, confidence: float | None) -> str:
+def _add_turn(identity: Identity, session_id: str, speaker: str, text: str, confidence: float | None,
+              meta: dict[str, Any] | None = None) -> str:
+    """`meta` keeps the real per-turn measurements the report is built from (speaking time, response time,
+    English/German share, goals reached, help requests, pronunciation result)."""
     turn_id = db.new_id("trn")
     db.execute(
-        "INSERT INTO speaking_turns (id,tenant_id,session_id,speaker,text,confidence,created_at) VALUES (?,?,?,?,?,?,?)",
-        (turn_id, identity.tenant_id, session_id, speaker, text, confidence, db.now()),
+        "INSERT INTO speaking_turns (id,tenant_id,session_id,speaker,text,confidence,meta,created_at) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (turn_id, identity.tenant_id, session_id, speaker, text, confidence, db.dumps(meta or {}), db.now()),
     )
     return turn_id
+
+
+def _timing(t: dict[str, Any] | None) -> dict[str, int]:
+    """Client-measured timing (voice detector): how long they spoke, how long they took to start."""
+    out = {}
+    for k in ("speech_ms", "wait_ms"):
+        v = (t or {}).get(k)
+        if isinstance(v, (int, float)) and 0 <= v <= 120_000:
+            out[k] = int(v)
+    return out
 
 
 def _load_session(identity: Identity, session_id: str) -> dict[str, Any]:
@@ -87,28 +109,6 @@ def _for_speech(text: str) -> str:
     text = re.sub(r"[*_#`>\[\]()]", "", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text
-
-
-def _offline_reply(sc: Scenario, goals: dict, newly: list[str], errors, corrected: str, step: int) -> str:
-    parts: list[str] = []
-    if errors:
-        e = errors[0]
-        if e.category in PHRASE_RECAST:
-            parts.append(f"Aha, {e.fix}!")          # natural recast of the corrected phrase
-        else:
-            parts.append(f"Ah, Sie meinen: {corrected}")
-    for gid in newly:
-        g = next(g for g in sc.goals if g.id == gid)
-        parts.append(g.react)
-    open_goals = [g for g in sc.goals if not goals[g.id]]
-    if sc.goals and not open_goals:
-        parts.append(sc.closing)
-    elif open_goals:
-        if not (parts and parts[-1].rstrip().endswith("?")):
-            parts.append(open_goals[0].ask)
-    else:  # free talk
-        parts.append(FREE_TALK_QUESTIONS[step % len(FREE_TALK_QUESTIONS)])
-    return " ".join(p for p in parts if p)
 
 
 _SENTENCE_END = re.compile(r"([.!?…]+)(\s+|$)")
@@ -143,7 +143,7 @@ def _pop_sentences(buf: str, final: bool = False, keep_tags: bool = False) -> tu
 
 async def learner_turn_stream(
     identity: Identity, session_id: str, text: str, confidence: float | None, interrupted: bool = False,
-    alternatives: list[str] | None = None,
+    alternatives: list[str] | None = None, timing: dict[str, Any] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """One spoken turn, streamed.
     Events: `feedback` (instant: corrections + goals, before the model starts),
@@ -154,42 +154,48 @@ async def learner_turn_stream(
         raise HTTPException(409, "Session already ended")
     sc = _scenario(s["scenario_id"])
     if sc.mode == "teacher":
-        async for ev in _teacher_turn_stream(identity, s, sc, text, confidence, interrupted, t0, alternatives):
+        async for ev in _teacher_turn_stream(identity, s, sc, text, confidence, interrupted, t0, alternatives, timing):
             yield ev
         return
     goals: dict[str, bool] = db.loads(s["goals_state"], {})
-    turn_id = _add_turn(identity, session_id, "learner", text, confidence)
+    state: dict[str, Any] = db.loads(s.get("state"), {}) or {}
 
-    errors, correct, corrected = extractor.analyse_now(text, sc.language)
-    newly = []
-    for g in sc.goals:
-        if not goals.get(g.id) and re.search(g.triggers, text, re.IGNORECASE):
-            goals[g.id] = True
-            newly.append(g.id)
+    # understanding: best of the recognition alternatives, goals, grammar slips, intent (question/English/repeat...)
+    u = roleplay.understand(sc, goals, text, alternatives)
+    meta = {**_timing(timing), "german_share": round(u.german_share, 2), "english": u.english,
+            "help": u.repeat or u.stuck, "question": u.question, "goals": u.newly, "errors": len(u.errors),
+            "words": len(u.text.split()), "heard_as": u.text if u.text != text else None}
+    turn_id = _add_turn(identity, session_id, "learner", u.text, confidence, meta)
+    for gid in u.newly:
+        goals[gid] = True
     step = s["step"] + 1
     open_goals = [g for g in sc.goals if not goals[g.id]]
-    finished = bool(sc.goals) and not open_goals
+    nxt = roleplay.next_goal(sc, goals)
+    finished = bool(sc.goals) and nxt is None
     db.execute("UPDATE speaking_sessions SET goals_state=?, step=? WHERE id=?", (db.dumps(goals), step, session_id))
 
     yield {
-        "event": "feedback", "goals": goals, "goals_completed_now": newly, "scene_complete": finished,
-        "feedback": {"errors": [e.as_dict() for e in errors], "correct": correct,
-                     "corrected": corrected if errors else None},
+        "event": "feedback", "goals": goals, "goals_completed_now": u.newly, "scene_complete": finished,
+        "heard": u.text,
+        "feedback": {"errors": [e.as_dict() for e in u.errors], "correct": u.correct,
+                     "corrected": u.corrected if u.errors else None},
+        "understood": {"question": u.question, "english": u.english, "repeat": u.repeat, "stuck": u.stuck},
         "server_ms": round((time.perf_counter() - t0) * 1000, 1),
     }
     # Memory write after the instant feedback (it also pushes a real-time memory event).
     extractor.save_findings(tenant_id=identity.tenant_id, student_id=identity.user_id, language=sc.language,
-                            errors=errors, correct=correct, channel="speaking", ref_id=turn_id)
+                            errors=u.errors, correct=u.correct, channel="speaking", ref_id=turn_id)
 
     history = db.query("SELECT speaker, text FROM speaking_turns WHERE session_id=? ORDER BY created_at DESC LIMIT 10",
                        (session_id,))
     messages = [{"role": "system", "content": SPEAK_SYSTEM.format(
         persona=sc.persona, setting=sc.setting, level=sc.level,
-        detected="; ".join(f'"{e.span}" -> "{e.fix}"' for e in errors) or "none",
+        signals=roleplay.signals_for_prompt(u, sc, goals),
+        detected="; ".join(f'"{e.span}" -> "{e.fix}"' for e in u.errors) or "none",
         open_goals=", ".join(g.text for g in open_goals) or "all done",
-        next_hint=(f"Steer naturally toward: {open_goals[0].text}." if open_goals else
+        next_hint=(f"Steer naturally toward: {nxt.text} (a sentence they could use: {nxt.say})." if nxt else
                    f"All goals are done: close the scene warmly, e.g. '{sc.closing}'" if sc.goals else
-                   "Keep the chat going with a simple question about daily life."),
+                   "Keep the chat going with a simple, personal question about daily life."),
         memory=store.memory_brief_for_prompt(identity.tenant_id, identity.user_id, sc.language, 2).replace("\n", " "),
     ) + ("\nThe learner interrupted you: respond to what they just said, don't finish your old sentence."
          if interrupted else "")}]
@@ -199,9 +205,9 @@ async def learner_turn_stream(
     stats = StreamStats()
     buf, spoken, first_ms = "", [], None
     async for piece in stream_llm(LLMRequest(
-        messages=messages, task="speaking_reply", temperature=0.6, max_tokens=120,
+        messages=messages, task="speaking_reply", temperature=0.6, max_tokens=110,
         usage_ctx={"tenant_id": identity.tenant_id, "user_id": identity.user_id, "feature": "speaking.turn"},
-        fallback=lambda: _offline_reply(sc, goals, newly, errors, corrected, step),
+        fallback=lambda: roleplay.offline_reply(sc, goals, u, state, step),
     ), stats):
         buf += piece
         sentences, buf = _pop_sentences(buf)
@@ -218,21 +224,21 @@ async def learner_turn_stream(
         yield {"event": "sentence", "text": sentence}
 
     reply = " ".join(spoken)
-    _add_turn(identity, session_id, "ai", reply, None)
+    state["last_ai"] = reply
+    db.execute("UPDATE speaking_sessions SET state=? WHERE id=?", (db.dumps(state), session_id))
+    _add_turn(identity, session_id, "ai", reply, None, {"first_sentence_ms": first_ms})
     yield {"event": "done", "ai_text": reply, "provider": stats.provider, "model": stats.model,
            "first_sentence_ms": first_ms, "total_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
 
 async def _teacher_turn_stream(
     identity: Identity, s: dict[str, Any], sc: Scenario, text: str, confidence: float | None,
-    interrupted: bool, t0: float, alternatives: list[str] | None = None,
+    interrupted: bool, t0: float, alternatives: list[str] | None = None, timing: dict[str, Any] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Teacher mode turn: check the repeat-after-me attempt, look up the course books, then stream a
     bilingual reply (English explanation, German in <de>, next phrase to repeat in <practice>)."""
     session_id = s["id"]
     state: dict[str, Any] = db.loads(s.get("state"), {}) or {}
-    _add_turn(identity, session_id, "learner", text, confidence)
-
     # 1. pronunciation: compare what speech recognition heard with the phrase the learner was asked to say
     attempt, words = None, []
     target = state.get("target")
@@ -247,10 +253,20 @@ async def _teacher_turn_stream(
             state["review"] = [*state.get("review", []), target]
         state["attempts"] = attempt.number if not (attempt.passed or attempt.gave_up or attempt.off_topic) else 0
 
+    meta: dict[str, Any] = {**_timing(timing), "words": len(text.split()),
+                            "german_share": round(roleplay.german_share(text), 2)}
+    if attempt and not attempt.off_topic:
+        meta["pron"] = {"target": attempt.target, "passed": attempt.passed, "attempt": attempt.number,
+                        "accuracy": attempt.word_accuracy,
+                        "fixes": [{"word": c["word"], "heard": c["heard"], "sound": c["sound"], "tip": c["tip"]}
+                                  for c in attempt.corrections]}
+    meta["help"] = bool(attempt and attempt.off_topic and teacher.ASK_AGAIN_RE.search(text.lower()))
+    _add_turn(identity, session_id, "learner", text, confidence, meta)
+
     # questions: if speech recognition offered several hearings, use the first one the phrasebook understands
     ask = text
-    if alternatives and (attempt is None or attempt.off_topic) and not offline_teacher.find_phrase(text):
-        ask = next((h for h in alternatives if offline_teacher.find_phrase(h)), text)
+    if alternatives and (attempt is None or attempt.off_topic) and not understand.understood(text):
+        ask = next((h for h in alternatives if understand.understood(h)), text)
 
     # 2. course books (RAG): same tenant-scoped hybrid search as the text tutor. Skipped while the learner is
     #    only repeating a phrase (nothing new to look up, saves a query-embedding round trip) and in offline mode
@@ -316,10 +332,11 @@ async def _teacher_turn_stream(
 
 
 async def learner_turn(identity: Identity, session_id: str, text: str, confidence: float | None,
-                       alternatives: list[str] | None = None) -> dict[str, Any]:
+                       alternatives: list[str] | None = None, timing: dict[str, Any] | None = None) -> dict[str, Any]:
     """Non-streaming variant (same pipeline), for simple clients and tests."""
     result: dict[str, Any] = {}
-    async for ev in learner_turn_stream(identity, session_id, text, confidence, alternatives=alternatives):
+    async for ev in learner_turn_stream(identity, session_id, text, confidence, alternatives=alternatives,
+                                        timing=timing):
         if ev["event"] == "feedback":
             result.update({k: ev[k] for k in ("goals", "goals_completed_now", "scene_complete", "feedback",
                                               "pronunciation", "sources") if k in ev})
@@ -341,50 +358,44 @@ def end_session(identity: Identity, session_id: str) -> dict[str, Any]:
     if s["status"] == "ended" and s["report"]:
         return db.loads(s["report"])
     sc = _scenario(s["scenario_id"])
-    goals = db.loads(s["goals_state"], {})
-    turns = db.query("SELECT * FROM speaking_turns WHERE session_id=? ORDER BY created_at", (session_id,))
-    learner = [t for t in turns if t["speaker"] == "learner"]
-    turn_ids = [t["id"] for t in learner]
-    errors = db.query(
-        f"SELECT category, original, corrected, explanation FROM learner_errors WHERE tenant_id=? AND ref_id IN "
-        f"({','.join('?' * len(turn_ids))}) ORDER BY created_at", [identity.tenant_id, *turn_ids],
-    ) if turn_ids else []
-    words = sum(len(t["text"].split()) for t in learner)
-    duration = (db.now() - s["started_at"])
+    data = speaking_report.build(identity.tenant_id, identity.user_id, s, sc)
+    m = data["metrics"]
+    learner_conf = [t["confidence"] for t in db.query(
+        "SELECT confidence FROM speaking_turns WHERE session_id=? AND speaker='learner'", (session_id,))]
     prof = store.profile(identity.tenant_id, identity.user_id, sc.language)
-    done = [g.text for g in sc.goals if goals.get(g.id)]
-    missed = [g.text for g in sc.goals if not goals.get(g.id)]
-    categories = sorted({e["category"] for e in errors})
+
     strengths = []
-    if done:
-        strengths.append(f"Completed {len(done)} of {len(sc.goals)} scene goals")
-    if learner and not errors:
+    if sc.mode == "teacher" and data["phrases_learned"]:
+        n = len(data["phrases_learned"])
+        strengths.append(f"You said {n} new German phrase{'s' if n > 1 else ''} correctly")
+    if data["goals_completed"]:
+        strengths.append(f"Completed {len(data['goals_completed'])} of {len(sc.goals)} scene goals")
+    if data["learner_turns"] and not m["mistakes"]:
         strengths.append("No grammar slips detected in this session")
-    if words >= 40:
-        strengths.append(f"Good speaking volume: {words} words")
-    focus = [store.taxonomy.get(c).label for c in categories][:3] or \
-            [s_["label"] for s_ in prof["skills"] if s_["status"] != "strong"][:2]
+    elif data["learner_turns"] and m["error_free_pct"] >= 70:
+        strengths.append(f"{m['error_free_pct']}% of your sentences had no grammar slip")
+    if m["german_pct"] >= 90 and data["learner_turns"] >= 2:
+        strengths.append("You stayed in German the whole time")
+    if m["words"] >= 40:
+        strengths.append(f"Good speaking volume: {m['words']} words, {m['unique_words']} different words")
+    if m.get("avg_response_s") is not None and m["avg_response_s"] <= 2.5:
+        strengths.append(f"Quick answers: you started speaking after {m['avg_response_s']} s on average")
+    focus = ([t["label"] for t in m["by_type"]][:3]
+             or [s_["label"] for s_ in prof["skills"] if s_["status"] != "strong"][:2])
     report = {
-        "session_id": session_id, "scenario": sc.title, "level": sc.level,
-        "duration_s": int(duration), "learner_turns": len(learner), "words_spoken": words,
-        "goals_completed": done, "goals_missed": missed,
-        "clarity_score": _clarity([t["confidence"] for t in learner]),
+        "session_id": session_id, "scenario": sc.title, "scenario_id": sc.id, "level": sc.level, "mode": sc.mode,
+        "duration_s": int(db.now() - s["started_at"]),
+        **{k: data[k] for k in ("learner_turns", "words_spoken", "goals_completed", "goals_missed", "corrections",
+                                "metrics", "score", "fix_next", "turn_review")},
+        "clarity_score": _clarity(learner_conf),
         "clarity_note": "Indicative only: based on speech-recognition confidence, not an official pronunciation score.",
-        "corrections": [{"you_said": e["original"], "better": e["corrected"], "why": e["explanation"],
-                         "label": store.taxonomy.get(e["category"]).label} for e in errors],
         "strengths": strengths or ["You started a conversation in German. That's the hardest step!"],
         "focus_next": focus,
         "memory_headline": prof["headline"],
     }
     if sc.mode == "teacher":
-        st = db.loads(s.get("state"), {}) or {}
-        review = [*st.get("review", []), *([st["target"]] if st.get("target") else [])]
-        report["phrases_learned"] = st.get("learned", [])
-        report["phrases_to_review"] = list(dict.fromkeys(p for p in review if p not in report["phrases_learned"]))
-        if report["phrases_learned"]:
-            n = len(report["phrases_learned"])
-            report["strengths"] = [f"You said {n} new German phrase{'s' if n > 1 else ''} correctly",
-                                   *[x for x in report["strengths"] if not x.startswith("You started")]]
+        report["phrases_learned"] = data["phrases_learned"]
+        report["phrases_to_review"] = data["phrases_to_review"]
         report["goals_completed"], report["goals_missed"] = [], []
     db.execute("UPDATE speaking_sessions SET status='ended', ended_at=?, report=? WHERE id=?",
                (db.now(), db.dumps(report), session_id))

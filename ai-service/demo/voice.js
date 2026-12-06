@@ -2,7 +2,8 @@
  *
  * Feels like talking, not like pressing buttons:
  *  - hands-free: the mic stays open, an on-device voice activity detector (VAD) decides when you start/stop
- *  - fast endpointing: your turn is sent ~0.65 s after you stop (0.25 s once a practice phrase is fully heard),
+ *  - fast endpointing: your turn is sent ~0.65 s after you stop (0.8 s for A1/A2 roleplays, 0.25 s once a practice
+ *    phrase is fully heard),
  *    timed by the on-device voice detector, not by the recogniser's late final results
  *  - instant hand-off: all parts of a reply are queued in the speech engine at once (no gap between English and
  *    German), and a soft chime marks "your turn" the moment the AI stops
@@ -106,7 +107,10 @@
       this.nudges = 0; this.interruptedFlag = false; this.bargeEnabled = true;
       // beginners get more time to think mid-sentence
       const beginner = /A1|A2/.test(opts.session.scenario.level || "");
-      this.endpointMs = beginner ? 1100 : 800;
+      this.endpointMs = beginner ? 800 : 650;   // roleplay: end of turn after this much silence (voice detector)
+      // recognition hints for roleplays: the scene's useful phrases (browsers that support Web Speech phrases)
+      this.hints = [...(opts.session.scenario.tips || []), ...(opts.session.scenario.goals || []).map((g) => g.say)]
+        .filter(Boolean).slice(0, 12);
       this.rate = beginner ? 0.9 : 1.0;
       this.noiseFloor = 0.006; this.voiceFrames = 0;
       this.pickVoice();
@@ -182,12 +186,23 @@
         this.boundaryKick = (this.boundaryKick || 0) * 0.85;
         this.orb.setLevel(fake);
       } else if (this.state === "listening") {
+        // measured for the report: when the learner started talking (response time) and for how long
+        if (isVoice && this.voiceFrames >= 3 && !this.firstVoiceAt && now - this.listenStartedAt > 250) this.firstVoiceAt = now - 90;
         this.orb.setLevel(Math.min(1, (r / (thr * 4))));
         this.orb.setState(this.voiceFrames > 3 ? "hearing" : "listening");
       } else this.orb.setLevel(0);
 
-      // barge-in: ~250 ms of clear voice over the AI
-      if (speakingAI && this.bargeEnabled && this.voiceFrames >= 8) { this.voiceFrames = 0; this.interrupt(); return; }
+      // barge-in. The browser's echo cancellation does not always remove the AI's own voice coming out of the
+      // speakers, so learn how loud that echo is on this mic while the AI talks, and only interrupt on speech clearly
+      // louder than it for ~0.4 s. (Off by default in the teacher lesson: there the learner listens first.)
+      if (speakingAI) {
+        if (now - (this.speakStartedAt || 0) > 150) this.echo = lerp(this.echo || 0, r, r > (this.echo || 0) ? 0.08 : 0.004);
+        const loud = r > Math.max(thr, (this.echo || 0) * 2.2);
+        this.bargeFrames = loud ? (this.bargeFrames || 0) + 1 : Math.max(0, (this.bargeFrames || 0) - 2);
+        if (this.bargeEnabled && this.bargeFrames >= 13 && now - (this.speakStartedAt || 0) > 600) {
+          this.bargeFrames = 0; this.voiceFrames = 0; this.interrupt(); return;
+        }
+      } else this.bargeFrames = 0;
 
       if (this.state === "listening") {
         const said = (this.finalText + " " + this.interimText).trim();
@@ -212,7 +227,7 @@
     listen(handOff = false) {
       if (!this.active) return;
       this.finalText = ""; this.interimText = ""; this.alts = [];
-      this.listenStartedAt = performance.now(); this.lastHeard = 0;
+      this.listenStartedAt = performance.now(); this.lastHeard = 0; this.firstVoiceAt = null;
       this.setState("listening");
       if (handOff) this.chime();
       if (!SR || this.muted) return;
@@ -222,6 +237,8 @@
       // recognition hint: the phrase the learner is repeating (Web Speech "phrases", newer Chrome/Edge)
       if (this.practice && this.recLang !== this.lang && !this.noPhrases && window.SpeechRecognitionPhrase && "phrases" in rec) {
         try { rec.phrases = [new window.SpeechRecognitionPhrase(this.practice, 5.0)]; } catch { this.noPhrases = true; }
+      } else if (this.mode !== "teacher" && this.hints.length && !this.noPhrases && window.SpeechRecognitionPhrase && "phrases" in rec) {
+        try { rec.phrases = this.hints.map((h) => new window.SpeechRecognitionPhrase(h, 2.0)); } catch { this.noPhrases = true; }
       }
       rec.onresult = (e) => {
         let interim = "";
@@ -252,8 +269,8 @@
     }
     listenRecOnly() {
       if (!SR) return;
-      const prevFinal = this.finalText, started = this.listenStartedAt, nudges = this.nudges;
-      this.listen(); this.finalText = prevFinal; this.listenStartedAt = started; this.nudges = nudges;
+      const prevFinal = this.finalText, started = this.listenStartedAt, nudges = this.nudges, fv = this.firstVoiceAt;
+      this.listen(); this.finalText = prevFinal; this.listenStartedAt = started; this.nudges = nudges; this.firstVoiceAt = fv;
     }
 
     // the whole practice phrase is already in what we heard: no need to wait for more
@@ -298,14 +315,19 @@
       const text = (typedText ?? (this.finalText + " " + this.interimText)).replace(/\s+/g, " ").trim();
       if (!text) return;
       const alternatives = typedText ? [] : this.alternatives(text);
+      // real timings for the report (voice detector): response time and speaking time
+      const timing = typedText || !this.micOk || !this.firstVoiceAt ? {} : {
+        wait_ms: Math.max(0, Math.round(this.firstVoiceAt - this.listenStartedAt)),
+        speech_ms: Math.max(0, Math.round(this.lastSpeechAt - this.firstVoiceAt)),
+      };
       this.stopRecognition(true);
       this.finalText = ""; this.interimText = ""; this.alts = []; this.nudges = 0;
       this.cb.onUserText?.(text, typedText ? null : (this.conf ?? null));
-      this.sendTurn(text, typedText ? null : (this.conf ?? null), alternatives);
+      this.sendTurn(text, typedText ? null : (this.conf ?? null), alternatives, timing);
       this.conf = null;
     }
 
-    async sendTurn(text, confidence, alternatives = []) {
+    async sendTurn(text, confidence, alternatives = [], timing = {}) {
       this.cancelSpeech(); this.streamDone = false;
       this.setState("thinking");
       this.turnStartedAt = performance.now(); this.firstAudioLogged = false;
@@ -314,7 +336,7 @@
       try {
         const res = await fetch(`/v1/speaking/sessions/${this.o.session.session_id}/turns/stream`, {
           method: "POST", headers: this.o.headers(), signal: ctrl.signal,
-          body: JSON.stringify({ text, confidence, interrupted, alternatives }),
+          body: JSON.stringify({ text, confidence, interrupted, alternatives, ...timing }),
         });
         if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.detail || res.status); }
         const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
@@ -347,7 +369,8 @@
     // ------------------------------------------------------------------ text-to-speech queue
     pickVoice() {
       if (!("speechSynthesis" in window)) return;
-      const vs = speechSynthesis.getVoices();
+      // after an online voice failed, use voices installed on this computer (they need no network)
+      const vs = speechSynthesis.getVoices().filter((v) => !this.useLocal || v.localService);
       const best = (L) => vs.find((v) => v.lang === L && /Natural|Online|Google/i.test(v.name))
         || vs.find((v) => v.lang === L) || vs.find((v) => v.lang?.startsWith(L.slice(0, 2))) || null;
       this.voice = best(this.lang);
@@ -381,32 +404,60 @@
     speakPart(item) {
       if (!this.active) return;
       const gen = this.ttsGen;
-      if (!this.speakingNow) { this.stopRecognition(true); this.setState("speaking"); } // don't transcribe our own voice
+      if (!this.speakingNow) {                       // don't transcribe our own voice
+        this.stopRecognition(true); this.setState("speaking"); this.speakStartedAt = performance.now(); this.anyStarted = false;
+      }
       this.speakingNow = true; this.pending++;
+      if (gen !== this.queueGen) { this.queueGen = gen; this.queue = []; }
+      this.queue.push(item);
       const u = new SpeechSynthesisUtterance(item.say);
+      (this.utts ||= []).push(u); if (this.utts.length > 30) this.utts.shift(); // keep a reference: Chromium drops events of collected utterances
       const isTarget = item.lang !== this.lang;
       u.lang = item.lang; const v = isTarget ? this.voiceTarget : this.voice; if (v) u.voice = v;
       u.rate = parseFloat(document.getElementById("rate")?.value || this.rate) * (item.slow ? 0.85 : 1);
       let started = false, finished = false;
       u.onstart = () => {
-        if (gen !== this.ttsGen || started) return; started = true;
+        if (gen !== this.ttsGen || started) return; started = true; this.anyStarted = true;
         if (item.caption) this.cb.onCaption?.(item.caption);
         if (!this.firstAudioLogged && this.turnStartedAt) {
           this.firstAudioLogged = true; this.cb.onLatency?.(Math.round(performance.now() - this.turnStartedAt));
         }
         // safety net: some browsers never fire onend; never let the conversation freeze
-        this.armWatchdog(1500 + (item.say.split(/\s+/).length * 430) / (u.rate || 1));
+        this.armWatchdog(2500 + (item.say.split(/\s+/).length * 600) / (u.rate || 1));
       };
       u.onboundary = () => { this.boundaryKick = 0.35; };
-      u.onend = u.onerror = () => {
+      u.onerror = (e) => {
+        if (gen !== this.ttsGen || finished) return;
+        // the voice itself failed (e.g. an online voice without network): say the rest with a local voice
+        if (!["interrupted", "canceled"].includes(e?.error) && this.voiceFallback(gen)) return;
+        u.onend();
+      };
+      u.onend = () => {
         if (gen !== this.ttsGen || finished) return; finished = true;
         if (!started) { started = true; if (item.caption) this.cb.onCaption?.(item.caption); }
+        const at = this.queue.indexOf(item); if (at >= 0) this.queue.splice(at, 1);
         this.pending = Math.max(0, this.pending - 1);
-        if (this.pending) { this.armWatchdog(4000); return; }   // next part should start right away
+        if (this.pending) { this.armWatchdog(5000); return; }   // next part should start right away
         this.speechFinished();
       };
-      if (this.pending === 1) this.armWatchdog(4000);           // nothing playing yet: it must start soon
+      if (this.pending === 1) this.armWatchdog(this.useLocal ? 5000 : 7000); // nothing playing yet: it must start soon
+      try { speechSynthesis.resume(); } catch { /* not paused */ }       // Chromium can get stuck "paused"
       speechSynthesis.speak(u);
+    }
+
+    // The voice didn't play (error, or nothing started): retry the unspoken parts once with this computer's own
+    // voices; if that also fails, tell the learner instead of going silent.
+    voiceFallback(gen) {
+      if (gen !== this.ttsGen) return false;
+      const rest = (this.queue || []).slice();
+      if (!this.useLocal && rest.length) {
+        this.useLocal = true; this.pickVoice();
+        this.cancelSpeech(); this.speakingNow = false;
+        rest.forEach((it) => this.speakPart(it));
+        return true;
+      }
+      this.cb.onError?.("Anna's voice could not play. Check that your speakers are on, then reload the page.");
+      return false;
     }
 
     speechFinished() {
@@ -414,11 +465,17 @@
       if (this.streamDone !== false && this.active) this.listen(true); // your turn, immediately
     }
 
-    armWatchdog(ms) {
+    armWatchdog(ms, extending = false) {
       clearTimeout(this.watchdog);
+      if (!extending) this.watchdogExtends = 0;
       const gen = this.ttsGen;
       this.watchdog = setTimeout(() => {
         if (gen !== this.ttsGen) return;
+        // still talking (slow Natural voices pause between words and run past the estimate): never cut the voice
+        // off, check again shortly. Only a voice that has really gone silent is skipped.
+        if (this.anyStarted && "speechSynthesis" in window && speechSynthesis.speaking && !speechSynthesis.paused
+            && (this.watchdogExtends = (this.watchdogExtends || 0) + 1) <= 40) { this.armWatchdog(1000, true); return; }
+        if (!this.anyStarted && this.voiceFallback(gen)) return;   // nothing was heard at all: try a local voice
         this.cancelSpeech(); this.speechFinished();
       }, ms);
     }
