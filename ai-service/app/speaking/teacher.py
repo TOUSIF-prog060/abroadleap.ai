@@ -91,7 +91,20 @@ class Attempt:
                 "off_topic": self.off_topic}
 
 
-def evaluate(target: str, heard: str, check: dict[str, Any], attempts_before: int) -> Attempt:
+def steering(target: str, heard: str) -> bool:
+    """Is the learner steering the lesson (again / next / what does it mean / okay / a new question / hello)
+    rather than trying to say the phrase? Saying the phrase's English meaning ("hello" for Hallo) is still a try."""
+    from . import offline_teacher, understand
+    it = understand.classify(heard, target)
+    if it.kind == "social":
+        p = offline_teacher.BY_DE.get(offline_teacher._norm(target))
+        said = understand.normalise(heard)
+        if p and any(understand.normalise(e) == said for e in p.en):
+            return False
+    return it.kind in understand.CONTROL or (it.kind == "teach" and it.taught is not None)
+
+
+def evaluate(target: str, heard: str, check: dict[str, Any], attempts_before: int, control: bool | None = None) -> Attempt:
     """Turn a word-level pronunciation check into a teaching decision."""
     tw = [w["word"] for w in check["words"]]
     missed = [w["word"] for w in check["words"] if w.get("status", "ok" if w["ok"] else "missed") != "ok"]
@@ -102,6 +115,12 @@ def evaluate(target: str, heard: str, check: dict[str, Any], attempts_before: in
     heard_words = re.findall(r"[a-zäöüß']+", heard.lower())
     # not an attempt: a different sentence, or a request like "again" / "slower" (then we repeat, no try is used up)
     off_topic = acc == 0 and (len(heard_words) >= 3 or bool(ASK_AGAIN_RE.search(heard.lower())))
+    # "next", "what does it mean", "okay let me try", a new question...: steering the lesson, not an attempt
+    # (unless the phrase itself clearly came through)
+    if control is None:
+        control = steering(target, heard)
+    if control and acc < 80:
+        off_topic = True
     number = attempts_before + 1
     return Attempt(target=target, heard=check.get("heard", heard), score=check["score"], word_accuracy=acc,
                    missed=missed, corrections=[] if off_topic else check.get("corrections", []),

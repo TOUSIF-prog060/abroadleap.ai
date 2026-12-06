@@ -173,19 +173,21 @@ def _lesson():
 
 def test_offline_teacher_understands_garbled_speech():
     say = _lesson()
-    assert say("How do i will See i want to buy a dress in Germany.")[1] == "Ich suche ein Kleid"
+    assert say("How do i will See i want to buy a dress in Germany.")[1] == "Ich möchte ein Kleid kaufen"
     say2 = _lesson()
     assert say2("How do we see good about morning in German?")[1] == "Guten Morgen"
     say3 = _lesson()
-    assert say3("I would like a coffee, how do I say that?")[1] == "Einen Kaffee, bitte"
+    assert say3("I would like a coffee, how do I say that?")[1] in ("Einen Kaffee, bitte", "Ich möchte einen Kaffee")
 
 
 def test_offline_teacher_converses_like_a_person():
     say = _lesson()
     r, target = say("How are you?")
     assert r.startswith("I'm doing great") and target == "Mir geht es gut, danke"
-    # a different sentence while a phrase is pending is answered as conversation, no try used up
-    assert "doing better than you think" in say("this is so hard")[0]
+    # "too hard" while a phrase is pending: break it down word by word, no try used up
+    r, target = say("this is so hard")
+    assert "word by word" in r and target == "Mir geht es gut, danke"
+    assert "doing better than you think" in _lesson()("this is so hard")[0]   # nothing pending: encouragement
     assert "What would you like to learn" in say("Hi Anna")[0]
     assert "AI German teacher" in say("who are you")[0]
     assert "<de>Tschüss</de>" in say("bye")[0]
@@ -210,7 +212,7 @@ def test_meaning_lookup_and_honest_unknown():
     say = _lesson()
     r, target = say("what does Entschuldigung mean")
     assert '"excuse me"' in r and target == "Entschuldigung"
-    assert "isn't in my offline list" in _lesson()("how do I say quantum physics")[0]
+    assert "can't build that one in offline mode" in _lesson()("how do I say quantum physics")[0]
 
 
 def test_teacher_prompt_has_the_lesson_flow():

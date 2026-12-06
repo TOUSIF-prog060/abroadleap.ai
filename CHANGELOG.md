@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.6.0] - 2026-12-06 · Roleplays that understand you, real-metrics reports, premium UI
+### Added
+- `speaking/roleplay.py`: roleplay understanding layer. Goals are matched without punctuation, umlauts or digits;
+  questions are recognised without "?"; the best of the recogniser's alternatives is chosen; intents for
+  repeat ("Wie bitte?"), stuck ("Ich weiß nicht"), English, greetings, thanks and goodbye. The offline partner
+  recasts mistakes, offers an example sentence when you are stuck, and no longer asks for a greeting mid-scene.
+- 4 new scenes: hotel check-in (A1), asking for directions (A1), pharmacy (A2), small talk with a colleague (B1).
+  12 roleplays in total, each with an icon, a duration and an example sentence per goal.
+- `speaking/report.py`: report built from recorded data. Mistakes by type with the rule and an example,
+  error-free sentences, mistakes per 100 words, words per minute, response time, German share, help requests,
+  goals, a turn-by-turn review, "fix next", and a comparison with your last session of the same scene.
+  Per-turn data is stored in `speaking_turns.meta` (migrated automatically).
+- Turn timing (`speech_ms`, `wait_ms`) is sent by the browser; scene phrases are given to the recogniser as hints.
+### Changed
+- Faster end of turn in roleplays (650 ms, or 800 ms for beginners).
+- Demo UI redesigned: dark sidebar, illustrated teacher avatar, scenario cards with a level filter, and a new
+  report layout.
+
 ## [0.5.0] - 2026-12-06 · Better listening, real corrections, faster turns
 ### Added
 - `speaking/pronounce.py`: pronunciation engine. Word alignment that tolerates split/joined words, digits, umlaut
