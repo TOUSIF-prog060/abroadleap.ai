@@ -413,7 +413,7 @@ async function startSession(id) {
     // tutor_id: teacher mode teaches from this tutor's course books (ignored by roleplay scenarios)
     session = await api("/v1/speaking/sessions", { method: "POST", body: JSON.stringify({ scenario_id: id, tutor_id: TUTOR_ID }) });
   } catch (e) { return toast(e.message); }
-  $("#supportPanel")?.classList.add("hidden");
+  $("#supportPanel")?.classList.add("hidden"); $("#usageBanner")?.remove();
   const isTeacher = session.scenario.mode === "teacher";
   session.practice = null;
   $("#speakInput").placeholder = isTeacher ? "Type a question in English, or the German phrase…" : "Type your answer in German…";
@@ -437,6 +437,7 @@ async function startSession(id) {
       onInterim: (t) => { $("#caption").innerHTML = `<span class="you">You:</span> ${esc(t)}`; },
       onUserText: (t, conf) => { addTurn("learner", t, conf != null ? ` · clarity ${Math.round(conf * 100)}%` : ""); currentAiTurn = null; },
       onFeedback: (d) => {
+        if (d.usage_warning) showUsageBanner(d.usage_warning.message);
         if (d.goals) { session.goals = d.goals; renderGoals(d.goals); }
         // the understanding layer picked a different recognition alternative: show what it went with
         const lastYou = [...$$("#turns .turn.learner")].pop();
@@ -490,12 +491,30 @@ async function startSession(id) {
       onNudge: () => { currentAiTurn = null; },
       onError: (m) => toast(m, 4500),
       onSafety: (d) => showSupportPanel(d.message),
+      onLimit: (d) => {   // hard usage limit: the server already ended the session; show its report
+        toast(d.message || "Usage limit reached.", 6000);
+        const sc = session.scenario; voice = null; session = null;
+        if (d.report) {
+          $("#sessionView").classList.add("hidden"); $("#reportView").classList.remove("hidden");
+          renderReport(d.report, { lang: sc.speech_lang, target: sc.target_lang || sc.speech_lang, teach: sc.mode === "teacher" });
+        }
+      },
     },
   });
   // teacher lesson: Anna must finish the phrase (her own voice from the speakers used to cut her off); tap the orb to stop her
   $("#bargeIn").checked = !isTeacher;
   voice.bargeEnabled = $("#bargeIn").checked;
   await voice.start(session.ai_text);
+}
+
+// Soft usage limit: a small banner on the voice stage (the session keeps going).
+function showUsageBanner(message) {
+  let b = $("#usageBanner");
+  if (!b) {
+    b = document.createElement("div"); b.id = "usageBanner"; b.className = "usage-banner"; b.setAttribute("role", "status");
+    $(".voice-stage").prepend(b);
+  }
+  b.textContent = message;
 }
 
 // Safety red line: the session is paused on the server, the microphone is already released (voice.js).
@@ -905,7 +924,12 @@ async function loadEscalations() {
 
 // ---------------------------------------------------------------- CLASS INSIGHTS
 async function loadInsights() {
-  const [o, u] = await Promise.all([api("/v1/memory/class-overview"), api("/v1/admin/usage")]);
+  const [o, u, nt] = await Promise.all([api("/v1/memory/class-overview"), api("/v1/admin/usage"), api("/v1/admin/notifications")]);
+  // AI-AC-05: limits reached (soft = warning, hard = blocked), one notice per student/tenant, metric and period
+  $("#notifications").innerHTML = nt.length ? nt.map((n) => `<div class="ntf ${n.level}">
+      <b>${n.level === "hard" ? "Limit reached" : "Nearing limit"}</b> · ${esc(n.user_id || "whole institute")} · ${esc(n.metric.replace(/_/g, " "))}
+      (${n.used} / ${n.limit_value}) · ${esc(n.period)}<div class="muted">${esc(n.message)}</div></div>`).join("")
+    : "<p class='muted'>No usage alerts.</p>";
   const max = Math.max(1, ...o.patterns.map((p) => p.errors));
   $("#patterns").innerHTML = o.patterns.length ? o.patterns.map((p) => `
     <div class="skill"><div class="skill-top"><span class="skill-name">${esc(p.label)}</span><span class="muted small">${p.students} student(s) · ${p.errors} mistakes</span></div>
@@ -913,8 +937,8 @@ async function loadInsights() {
     <div class="skill-meta">avg mastery ${pct(p.avg_mastery)}%</div></div>`).join("") : "<p class='muted'>No data yet.</p>";
   $("#studentsAtt").innerHTML = `<table><tr><th>Student</th><th>Avg mastery</th><th>Mistakes</th></tr>${o.students.map((s) =>
     `<tr><td>${esc(s.student_id)}</td><td>${pct(s.avg_mastery)}%</td><td>${s.errors}</td></tr>`).join("")}</table>`;
-  $("#usage").innerHTML = u.length ? `<table><tr><th>Feature</th><th>Provider</th><th>Calls</th><th>Avg ms</th></tr>${u.map((r) =>
-    `<tr><td>${esc(r.feature)}</td><td>${esc(r.provider)}</td><td>${r.calls}</td><td>${r.avg_latency_ms ?? "-"}</td></tr>`).join("")}</table>` : "No AI calls yet.";
+  $("#usage").innerHTML = u.length ? `<table><tr><th>Feature</th><th>Provider</th><th>Calls</th><th>Avg ms</th><th>Voice min</th></tr>${u.map((r) =>
+    `<tr><td>${esc(r.feature)}</td><td>${esc(r.provider)}</td><td>${r.calls}</td><td>${r.avg_latency_ms ?? "-"}</td><td>${r.voice_minutes || "-"}</td></tr>`).join("")}</table>` : "No AI calls yet.";
 }
 
 // ---------------------------------------------------------------- boot

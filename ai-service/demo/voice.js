@@ -89,7 +89,7 @@
   class VoiceConversation {
     /**
      * opts: { session, headers(), canvas, level, callbacks: {onState, onUserText, onInterim, onFeedback,
-     *         onAiSentence, onAiDone, onLatency, onError, onNudge, onSafety} }
+     *         onAiSentence, onAiDone, onLatency, onError, onNudge, onSafety, onLimit} }
      */
     constructor(opts) {
       this.o = opts; this.cb = opts.callbacks || {};
@@ -338,7 +338,13 @@
           method: "POST", headers: this.o.headers(), signal: ctrl.signal,
           body: JSON.stringify({ text, confidence, interrupted, alternatives, ...timing }),
         });
-        if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.detail || res.status); }
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          if (res.status === 429) {   // usage limit: stop listening, show the message (and the report the server closed with)
+            this.stop(); this.setState("paused"); this.cb.onLimit?.(d.detail || {}); return;
+          }
+          throw new Error(d.detail?.message || d.detail || res.status);
+        }
         const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
         while (true) {
           const { value, done } = await reader.read(); if (done) break;

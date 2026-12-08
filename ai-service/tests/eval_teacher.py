@@ -20,6 +20,7 @@ if "DB_PATH" not in os.environ or "pytest" not in sys.modules:
     os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "eval.db")
 os.environ.setdefault("LLM_PROVIDER", "offline"); os.environ.setdefault("EMBED_PROVIDER", "offline")
 os.environ.setdefault("SEED_DEMO_DATA", "true")
+os.environ.setdefault("STUDENT_DAILY_MESSAGE_LIMIT", "100000")  # the corpus is ~2,000 voice turns by one student
 
 import teacher_corpus as corpus  # noqa: E402
 

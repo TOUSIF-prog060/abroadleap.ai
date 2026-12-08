@@ -165,7 +165,10 @@ CREATE TABLE IF NOT EXISTS speaking_sessions (
   step INTEGER NOT NULL DEFAULT 0,
   report TEXT,
   started_at REAL NOT NULL,
-  ended_at REAL
+  ended_at REAL,
+  metered_at REAL,                -- server clock: voice time is billed up to here
+  voice_seconds REAL NOT NULL DEFAULT 0,
+  speech_ms_total INTEGER NOT NULL DEFAULT 0   -- client-reported speaking time, only a cross-check
 );
 
 CREATE INDEX IF NOT EXISTS ix_speak_student ON speaking_sessions(tenant_id, student_id, started_at);
@@ -240,9 +243,27 @@ CREATE TABLE IF NOT EXISTS usage_events (
   output_tokens INTEGER,
   latency_ms INTEGER,
   status TEXT,
+  voice_seconds REAL,             -- voice minutes metering (server clock), NULL for model calls
   created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_usage_tenant ON usage_events(tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_usage_user ON usage_events(tenant_id, user_id, created_at);
+
+-- Soft / hard usage limit reached (AI-AC-05: notify the admin). One row per scope, metric, level and period.
+CREATE TABLE IF NOT EXISTS admin_notifications (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL DEFAULT '',   -- '' = the whole tenant
+  kind TEXT NOT NULL,                 -- usage.threshold_reached
+  metric TEXT NOT NULL,               -- daily_turns | voice_minutes_day | voice_minutes_month
+  level TEXT NOT NULL,                -- soft | hard
+  period TEXT NOT NULL,               -- 2026-12-08 (daily) | 2026-12 (monthly), Asia/Kolkata
+  used REAL,
+  limit_value REAL,
+  message TEXT,
+  created_at REAL NOT NULL,
+  UNIQUE (tenant_id, user_id, metric, level, period)
+);
 """
 
 _lock = threading.RLock()
@@ -269,7 +290,11 @@ _ADDED_COLUMNS = {
     "learner_errors": [("span", "TEXT"), ("fix", "TEXT")],
     "conversations": [("title", "TEXT"), ("last_message_at", "REAL"), ("message_count", "INTEGER NOT NULL DEFAULT 0")],
     # v0.4: teacher mode keeps the phrase being practised, attempts, tutor (book library) and phrases learned
-    "speaking_sessions": [("state", "TEXT NOT NULL DEFAULT '{}'")],
+    "speaking_sessions": [("state", "TEXT NOT NULL DEFAULT '{}'"),
+                          # v0.7: voice-minute metering
+                          ("metered_at", "REAL"), ("voice_seconds", "REAL NOT NULL DEFAULT 0"),
+                          ("speech_ms_total", "INTEGER NOT NULL DEFAULT 0")],
+    "usage_events": [("voice_seconds", "REAL")],
     # v0.6: real per-turn measurements for the speaking report (timing, German share, goals, pronunciation)
     "speaking_turns": [("meta", "TEXT NOT NULL DEFAULT '{}'")],
     # v0.7: voice escalations (no tutor / conversation), with the turns before the handover as context

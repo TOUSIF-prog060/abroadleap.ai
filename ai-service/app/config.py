@@ -65,7 +65,14 @@ class Settings:
     min_relevance: str = _env("MIN_RELEVANCE", "")
     min_bm25: float = float(_env("MIN_BM25", "1.5"))
     history_turns: int = int(_env("HISTORY_TURNS", "8"))
+    # --- Usage limits (AI-FR-06, AI-AC-05) ---------------------------------
+    # One per-student daily counter shared by chat messages and voice turns (rolling 24 h; staff are exempt).
     student_daily_message_limit: int = int(_env("STUDENT_DAILY_MESSAGE_LIMIT", "200"))
+    # Voice minutes, metered from the server clock: per student per rolling 24 h, per tenant per calendar month (IST).
+    student_daily_voice_minutes: float = float(_env("STUDENT_DAILY_VOICE_MINUTES", "30"))
+    tenant_monthly_voice_minutes: float = float(_env("TENANT_MONTHLY_VOICE_MINUTES", "3000"))
+    # Soft limit: warn the learner and notify the admin at this % of any limit. Hard limit (100%) blocks new usage.
+    usage_soft_limit_pct: int = int(_env("USAGE_SOFT_LIMIT_PCT", "80"))
 
     seed_demo_data: bool = _env("SEED_DEMO_DATA", "true").lower() == "true"
 

@@ -11,7 +11,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import HTTPException
 
-from .. import db
+from .. import db, usage
 from ..knowledge import retriever
 from ..memory import extractor, store
 from ..providers.llm import LLMRequest, StreamStats, get_llm, stream_llm
@@ -52,8 +52,19 @@ def _scenario(scenario_id: str) -> Scenario:
     return sc
 
 
+def _limit_error(lim: usage.LimitReached, report: dict[str, Any] | None = None) -> HTTPException:
+    detail: dict[str, Any] = {"code": "usage_limit", "metric": lim.check.metric, "message": lim.message}
+    if report is not None:
+        detail["report"] = report
+    return HTTPException(429, detail)
+
+
 def start_session(identity: Identity, scenario_id: str, tutor_id: str | None = None) -> dict[str, Any]:
     sc = _scenario(scenario_id)
+    try:
+        usage.enforce(identity, voice=True)
+    except usage.LimitReached as lim:
+        raise _limit_error(lim) from None
     session_id = db.new_id("spk")
     goals = {g.id: False for g in sc.goals}
     state: dict[str, Any] = {}
@@ -202,9 +213,16 @@ async def learner_turn_stream(
         async for ev in _safety_stream(identity, s, text, confidence, alternatives, safety, timing, t0):
             yield ev
         return
+    # usage: bill voice time on the server clock, then the shared limits. Hard limit: end gracefully with the report.
+    usage.meter_voice(identity, s, "speaking.teacher" if sc.mode == "teacher" else "speaking.turn",
+                      _timing(timing).get("speech_ms"))
+    try:
+        usage_warning = usage.enforce(identity, voice=True, metered_turn=True)
+    except usage.LimitReached as lim:
+        raise _limit_error(lim, end_session(identity, session_id)) from None
     if sc.mode == "teacher":
         async for ev in _teacher_turn_stream(identity, s, sc, text, confidence, interrupted, t0, alternatives, timing,
-                                             safety.note):
+                                             safety.note, usage_warning):
             yield ev
         return
     goals: dict[str, bool] = db.loads(s["goals_state"], {})
@@ -230,6 +248,7 @@ async def learner_turn_stream(
         "feedback": {"errors": [e.as_dict() for e in u.errors], "correct": u.correct,
                      "corrected": u.corrected if u.errors else None},
         "understood": {"question": u.question, "english": u.english, "repeat": u.repeat, "stuck": u.stuck},
+        "usage_warning": usage_warning,
         "server_ms": round((time.perf_counter() - t0) * 1000, 1),
     }
     # Memory write after the instant feedback (it also pushes a real-time memory event).
@@ -284,7 +303,7 @@ async def learner_turn_stream(
 async def _teacher_turn_stream(
     identity: Identity, s: dict[str, Any], sc: Scenario, text: str, confidence: float | None,
     interrupted: bool, t0: float, alternatives: list[str] | None = None, timing: dict[str, Any] | None = None,
-    note: str = "",
+    note: str = "", usage_warning: dict[str, Any] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Teacher mode turn: check the repeat-after-me attempt, look up the course books, then stream a
     bilingual reply (English explanation, German in <de>, next phrase to repeat in <practice>)."""
@@ -333,6 +352,7 @@ async def _teacher_turn_stream(
         "pronunciation": attempt.public(words) if attempt else None,
         "sources": [{"title": h.source_title, "page": h.page, "section": h.heading_path} for h in hits[:3]]
         if grounded else [],
+        "usage_warning": usage_warning,
         "server_ms": round((time.perf_counter() - t0) * 1000, 1),
     }
 
@@ -392,7 +412,7 @@ async def learner_turn(identity: Identity, session_id: str, text: str, confidenc
                                         timing=timing):
         if ev["event"] == "feedback":
             result.update({k: ev[k] for k in ("goals", "goals_completed_now", "scene_complete", "feedback",
-                                              "pronunciation", "sources") if k in ev})
+                                              "pronunciation", "sources", "usage_warning") if k in ev})
         elif ev["event"] == "safety":
             result["safety"] = {"reason": ev["reason"], "escalated": ev["escalated"]}
         elif ev["event"] == "done":

@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import HTTPException
 
-from .. import db, events
+from .. import db, events, usage
 from ..config import settings
 from ..knowledge import retriever
 from ..memory import extractor, store
@@ -34,18 +34,6 @@ def load_tutor(identity: Identity, tutor_id: str) -> dict[str, Any]:
     if tutor["status"] != "published" and not identity.is_staff:
         raise HTTPException(403, "This tutor is not published yet")
     return tutor
-
-
-def _quota_ok(identity: Identity) -> bool:
-    if identity.is_staff:
-        return True
-    since = db.now() - 86400
-    n = db.query_one(
-        "SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id=m.conversation_id "
-        "WHERE c.tenant_id=? AND c.student_id=? AND m.role='user' AND m.created_at>?",
-        (identity.tenant_id, identity.user_id, since),
-    )["n"]
-    return n < settings.student_daily_message_limit
 
 
 def get_or_create_conversation(identity: Identity, tutor: dict, conversation_id: str | None, preview: bool) -> dict:
@@ -160,8 +148,10 @@ async def run_turn(
     identity: Identity, tutor_id: str, text: str, conversation_id: str | None = None, preview: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
     tutor = load_tutor(identity, tutor_id)
-    if not _quota_ok(identity):
-        raise HTTPException(429, "Daily tutor limit reached. It resets in 24 hours.")
+    try:
+        usage.enforce(identity)  # shared daily counter: chat messages + voice turns (app/usage.py)
+    except usage.LimitReached as lim:
+        raise HTTPException(429, lim.message) from None
     conv = get_or_create_conversation(identity, tutor, conversation_id, preview)
     is_new_conversation = (conv.get("message_count") or 0) == 0
     language = tutor["target_language"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from .. import __version__, db
+from .. import usage as usage_mod
 from ..knowledge import ingest
 from ..providers.embeddings import get_embedder, resolve_embeddings
 from ..providers import llm as llm_module
@@ -43,14 +44,24 @@ async def reindex(tutor_id: str, identity: Identity = Depends(get_identity)):
     return {"reindexed_chunks": n, "embed_model": get_embedder().model_id}
 
 
-@router.get("/admin/usage", summary="AI usage by feature and provider (tenant)")
-def usage(days: int = 30, identity: Identity = Depends(get_identity)):
+@router.get("/admin/usage", summary="AI usage by feature and provider (tenant), incl. voice minutes")
+def usage(days: int = 30, by_user: bool = False, identity: Identity = Depends(get_identity)):
+    """`voice_minutes` is metered on the server clock (speaking.turn / speaking.teacher rows, provider `voice`).
+    `by_user=true` splits every row per user."""
     require_staff(identity)
     since = db.now() - days * 86400
+    group = "user_id, feature, provider, model" if by_user else "feature, provider, model"
     return db.query(
-        "SELECT feature, provider, model, COUNT(*) AS calls, SUM(input_tokens) AS input_tokens, "
-        "SUM(output_tokens) AS output_tokens, CAST(AVG(latency_ms) AS INTEGER) AS avg_latency_ms, "
-        "SUM(CASE WHEN status!='ok' THEN 1 ELSE 0 END) AS non_ok "
-        "FROM usage_events WHERE tenant_id=? AND created_at>? GROUP BY feature, provider, model ORDER BY calls DESC",
+        f"SELECT {'user_id, ' if by_user else ''}feature, provider, model, COUNT(*) AS calls, "
+        "SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, "
+        "CAST(AVG(latency_ms) AS INTEGER) AS avg_latency_ms, SUM(CASE WHEN status!='ok' THEN 1 ELSE 0 END) AS non_ok, "
+        "ROUND(SUM(COALESCE(voice_seconds,0))/60.0, 2) AS voice_minutes "
+        f"FROM usage_events WHERE tenant_id=? AND created_at>? GROUP BY {group} ORDER BY calls DESC",
         (identity.tenant_id, since),
     )
+
+
+@router.get("/admin/notifications", summary="Admin notifications, e.g. usage limits reached (AI-AC-05)")
+def admin_notifications(limit: int = 50, identity: Identity = Depends(get_identity)):
+    require_staff(identity)
+    return usage_mod.notifications(identity.tenant_id, limit)
