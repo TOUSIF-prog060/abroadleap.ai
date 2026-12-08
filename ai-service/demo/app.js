@@ -105,6 +105,7 @@ $$("[data-goto]").forEach((b) => b.addEventListener("click", () => show(b.datase
 $("#identity").addEventListener("change", (e) => {
   const [role, id, name] = e.target.value.split("|");
   me = { role, id, name };
+  voiceConsent = null;   // consent is per user
   applyRole();
   restoreChat();
   startMemoryStream();
@@ -356,6 +357,65 @@ async function loadScenarios() {
     : "This browser has no built-in speech recognition. Use Chrome or Edge for voice, or type your answers.";
   scenarioList = (await api("/v1/speaking/scenarios")).filter((s) => s.mode !== "teacher"); // teacher = hero above
   renderScenarios();
+  loadConsent().catch(() => {});
+}
+
+// ---------------------------------------------------------------- VOICE CONSENT (AI-FR-10)
+// Asked before the first session; withdrawable any time from the Speaking Room. The server refuses voice
+// sessions without it (403 consent_required), so this screen is a convenience, not the enforcement.
+let voiceConsent = null;   // {active, version, guardian_required}
+async function loadConsent() {
+  voiceConsent = (await api("/v1/consents")).required.voice_processing;
+  const line = $("#consentLine");
+  line.innerHTML = voiceConsent.active
+    ? `${icon("check")} Voice processing: you agreed. <a href="#" id="revokeConsent">Withdraw consent</a>`
+    : "Voice processing: we'll ask for your consent before your first session.";
+  $("#revokeConsent")?.addEventListener("click", async (e) => {
+    e.preventDefault();
+    await api("/v1/consents/voice_processing", { method: "DELETE" });
+    toast("Consent withdrawn. Voice sessions stay off until you agree again.");
+    loadConsent();
+  });
+  return voiceConsent;
+}
+function askConsent() {
+  const guardian = voiceConsent?.guardian_required;
+  return new Promise((resolve) => {
+    const m = document.createElement("div"); m.className = "consent-modal"; m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true");
+    m.innerHTML = `<div class="card consent-card">
+      <h2>Before you start speaking</h2>
+      <ul>
+        <li><b>You talk to an AI practice partner</b>, not a person.</li>
+        <li><b>Speech recognition runs in your browser.</b> In Chrome and Edge your voice is usually sent to the
+          browser maker's servers (Google or Microsoft) to turn it into text. Our service never receives your audio, only the text.</li>
+        <li><b>We store the transcript</b> of each session (what you said and what the AI said) to give you feedback.
+          Your teachers can see it.</li>
+        <li><b>Feedback is indicative practice</b>, not an official score (no Goethe, telc, IELTS or CEFR result).</li>
+        <li>You can withdraw this consent any time in the Speaking Room.</li>
+      </ul>
+      ${guardian ? `<label class="check-row"><input type="checkbox" id="consentGuardian" />
+        I am this learner's parent or guardian and I agree on their behalf.</label>` : ""}
+      <div class="consent-actions">
+        <button class="ghost" id="consentNo">Not now</button>
+        <button class="primary" id="consentYes"${guardian ? " disabled" : ""}>I agree</button>
+      </div>
+      <p class="muted small">Consent text version ${esc(voiceConsent?.version || "")}</p></div>`;
+    document.body.appendChild(m);
+    const done = (ok) => { m.remove(); resolve(ok); };
+    if (guardian) $("#consentGuardian").onchange = (e) => { $("#consentYes").disabled = !e.target.checked; };
+    $("#consentNo").onclick = () => done(false);
+    $("#consentYes").onclick = async () => {
+      try {
+        await api("/v1/consents", { method: "POST", body: JSON.stringify({
+          type: "voice_processing", version: voiceConsent.version, granted_by: guardian ? "guardian" : "self" }) });
+        await loadConsent(); done(true);
+      } catch (e) { toast(e.message); done(false); }
+    };
+  });
+}
+async function ensureConsent() {
+  if (!voiceConsent) await loadConsent().catch(() => {});
+  return voiceConsent?.active || askConsent();
 }
 function renderScenarios() {
   const list = scenarioList.filter((s) => levelFilter === "all" || s.level === levelFilter || s.level.includes(levelFilter) && s.level.includes("-"));
@@ -409,10 +469,14 @@ function addTurn(who, text, extra = "") {
 let currentAiTurn = null;
 
 async function startSession(id) {
+  if (!(await ensureConsent())) return toast("Voice practice needs your consent first.");
   try {
     // tutor_id: teacher mode teaches from this tutor's course books (ignored by roleplay scenarios)
     session = await api("/v1/speaking/sessions", { method: "POST", body: JSON.stringify({ scenario_id: id, tutor_id: TUTOR_ID }) });
-  } catch (e) { return toast(e.message); }
+  } catch (e) {
+    if (e.detail?.code === "consent_required") { voiceConsent = { ...e.detail, active: false }; if (await askConsent()) return startSession(id); }
+    return toast(e.message, 5000);
+  }
   $("#supportPanel")?.classList.add("hidden"); $("#usageBanner")?.remove();
   const isTeacher = session.scenario.mode === "teacher";
   session.practice = null;

@@ -205,6 +205,26 @@ CREATE TABLE IF NOT EXISTS tutor_escalations (
 );
 CREATE INDEX IF NOT EXISTS ix_esc_tutor ON tutor_escalations(tenant_id, tutor_id, status);
 
+-- Consent records (client: "Voice Tutor: consent"; minors need a guardian's consent). Revoking keeps the row.
+CREATE TABLE IF NOT EXISTS consent_records (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL,             -- voice_processing
+  version TEXT NOT NULL,          -- version of the consent text the person agreed to
+  granted_by TEXT NOT NULL,       -- self | guardian
+  granted_at REAL NOT NULL,
+  revoked_at REAL
+);
+CREATE INDEX IF NOT EXISTS ix_consent_user ON consent_records(tenant_id, user_id, type);
+
+-- Per-tenant settings owned by this service (until the platform's settings service provides them)
+CREATE TABLE IF NOT EXISTS tenant_settings (
+  tenant_id TEXT PRIMARY KEY,
+  voice_requires_guardian_consent INTEGER NOT NULL DEFAULT 0,
+  updated_at REAL
+);
+
 -- Domain event outbox (client events, e.g. ai.safety.escalated). A relay publishes new rows to the platform queue.
 CREATE TABLE IF NOT EXISTS ai_events (
   id TEXT PRIMARY KEY,

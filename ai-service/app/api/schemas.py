@@ -88,6 +88,13 @@ class SpeakingTurn(BaseModel):
                                                 "check keeps the one closest to the target phrase")
 
 
+class ConsentGrant(BaseModel):
+    type: Literal["voice_processing"] = "voice_processing"
+    version: str = Field(..., min_length=1, max_length=40, description="Version of the consent text that was shown",
+                         examples=["voice-2026-12"])
+    granted_by: Literal["self", "guardian"] = "self"
+
+
 class PronunciationCheck(BaseModel):
     target: str = Field(..., max_length=300)
     heard: str = Field(..., max_length=300)

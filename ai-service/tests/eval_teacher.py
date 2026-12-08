@@ -115,6 +115,7 @@ def main(show: int = 0, heldout: bool = False) -> float:
     res = defaultdict(lambda: [0, 0]); fails = []
     t0 = time.time()
     with TestClient(app) as client:
+        client.post("/v1/consents", headers=H, json={"type": "voice_processing", "version": "voice-2026-12"})
         for c in cases:
             ok, info = run_case(client, c)
             key = c.kind if c.kind != "flow" else f"flow:{c.check}"

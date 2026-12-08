@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 
-from . import db
+from . import consent, db
 from .assessment import engine as tests
 from .assessment.bank import BY_ID, QUESTIONS
 from .config import BASE_DIR
@@ -28,6 +28,7 @@ from .tutor import engine as tutor_engine
 log = logging.getLogger("leaptutor.seed")
 
 TENANT = "germanleap"
+ACADLEAP_TENANT = "acadleap"
 TEACHER = "tch_anna"
 TUTOR_ID = "tut_demo_german"
 HOUR = 3600
@@ -141,6 +142,8 @@ async def _run_chat(student: str, messages: list[str], offset: float) -> None:
 
 async def _run_speaking(student: str, scenario: str, turns: list[str], offset: float) -> None:
     ident = _student(student)
+    if not consent.active(TENANT, student):  # demo students with a speaking history agreed to voice processing
+        consent.grant(ident, consent.VOICE, consent.CURRENT_VERSION[consent.VOICE], "self")
     sid = speaking.start_session(ident, scenario)["session_id"]
     for text in turns:
         await speaking.learner_turn(ident, sid, text, 0.82 + (hash(text) % 15) / 100)
@@ -163,6 +166,9 @@ def _run_test(student: str, lesson: str, pattern: list[bool], offset: float) -> 
 
 
 async def seed() -> None:
+    # AcadLeap teaches under-18 learners: voice needs a parent's / guardian's consent (tenant id to confirm)
+    db.execute("INSERT OR IGNORE INTO tenant_settings (tenant_id, voice_requires_guardian_consent, updated_at) "
+               "VALUES (?,?,?)", (ACADLEAP_TENANT, 1, db.now()))
     if db.query_one("SELECT 1 AS x FROM tutors WHERE tenant_id=?", (TENANT,)):
         return
     log.info("Seeding demo data (runs the real engines in fast offline mode)...")

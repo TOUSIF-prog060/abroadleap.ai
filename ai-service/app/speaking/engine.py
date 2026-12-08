@@ -11,7 +11,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import HTTPException
 
-from .. import db, usage
+from .. import consent, db, usage
 from ..knowledge import retriever
 from ..memory import extractor, store
 from ..providers.llm import LLMRequest, StreamStats, get_llm, stream_llm
@@ -61,6 +61,7 @@ def _limit_error(lim: usage.LimitReached, report: dict[str, Any] | None = None) 
 
 def start_session(identity: Identity, scenario_id: str, tutor_id: str | None = None) -> dict[str, Any]:
     sc = _scenario(scenario_id)
+    consent.require_voice(identity)  # 403 consent_required (guardian-only tenants: a guardian's consent)
     try:
         usage.enforce(identity, voice=True)
     except usage.LimitReached as lim:
