@@ -2,9 +2,12 @@
 which is the integration contract for the backend and frontend teams."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
+
+# one recognition hypothesis (speech-to-text alternative)
+Alternative = Annotated[str, Field(max_length=1000)]
 
 
 class TutorCreate(BaseModel):
@@ -80,15 +83,15 @@ class SpeakingTurn(BaseModel):
     speech_ms: int | None = Field(None, ge=0, le=120000, description="How long the learner spoke (client voice detector)")
     wait_ms: int | None = Field(None, ge=0, le=120000,
                                 description="Time from the AI finishing to the learner starting to speak")
-    alternatives: list[str] = Field(default_factory=list, max_length=6,
+    alternatives: list[Alternative] = Field(default_factory=list, max_length=6,
                                     description="Other recognition hypotheses (best first); the pronunciation "
                                                 "check keeps the one closest to the target phrase")
 
 
 class PronunciationCheck(BaseModel):
-    target: str
-    heard: str
+    target: str = Field(..., max_length=300)
+    heard: str = Field(..., max_length=300)
     confidence: float | None = Field(None, ge=0, le=1)
-    alternatives: list[str] = Field(default_factory=list, max_length=6,
+    alternatives: list[Alternative] = Field(default_factory=list, max_length=6,
                                     description="Other recognition hypotheses (best first); the pronunciation "
                                                 "check keeps the one closest to the target phrase")
