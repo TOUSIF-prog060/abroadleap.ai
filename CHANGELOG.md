@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.7.0] - 2026-12-08 · Speaking Room: safety, limits, consent, settings, history
+### Added
+- Safety in voice (red line, AI-FR-08): every voice turn, every recognition alternative and the free-talk topic go
+  through the same `check_input` as chat. Distress stops the roleplay, answers in English with the helpline, pauses
+  the session (`paused_safety`, further turns get 409) and hands over to a human with the last 5 turns as context.
+  New SSE event `safety` (`reason`, `escalated`, `message`). Injection notes reach the voice prompts and
+  `clean_output` runs on every spoken sentence.
+- `ai.safety.escalated` and `ai.usage.threshold_reached` events, written to a new `ai_events` outbox. Chat and voice
+  use the same `escalate()`; escalations now carry `channel` (chat/voice), `speaking_session_id` and `context`.
+- Usage limits (AI-FR-06, AI-AC-05): one daily counter for chat messages and voice turns; voice minutes per student
+  per day (`STUDENT_DAILY_VOICE_MINUTES`, 30) and per tenant per month (`TENANT_MONTHLY_VOICE_MINUTES`, 3000);
+  soft warning at `USAGE_SOFT_LIMIT_PCT` (80 %) as a `usage_warning` field, hard stop as 429
+  `{code: "usage_limit", metric, message}`. Voice minutes are measured on the server clock (idle gaps capped at
+  5 minutes), not from client timing. A hard stop mid-session ends the session and returns its report.
+- Admin notifications: one per tenant, student, metric, level and period (`admin_notifications`), listed at
+  `GET /v1/admin/notifications` and in the demo Insights tab. `GET /v1/admin/usage` shows voice minutes and
+  `?by_user=true`.
+- Voice consent (AI-FR-10): `GET/POST /v1/consents`, `DELETE /v1/consents/{type}`. Starting a voice session without
+  active `voice_processing` consent returns 403 `{code: "consent_required", ...}`. Tenants can require guardian
+  consent (`tenant_settings.voice_requires_guardian_consent`). The demo asks in plain language and offers withdrawal.
+- Session settings: `duration_min` (1–30), `difficulty` (A1/A2/B1) and `topic` (free talk only) on
+  `POST /v1/speaking/sessions`. The partner closes the scene when time is up and the report follows.
+- Practice history: `GET /v1/speaking/sessions` (newest first, cursor pagination) and
+  `GET /v1/speaking/sessions/{id}` (transcript and report; own sessions, or staff in the same tenant).
+- 6 new test files (`test_v07_*.py`, 42 tests) named after the requirement they cover.
+### Changed
+- Input caps: `pronunciation-check` `target`/`heard` max 300 characters, each recognition alternative max 1000 (422).
+- `tutor_escalations.tutor_id` and `conversation_id` are nullable (voice hand-overs have neither); existing
+  databases are rebuilt automatically.
+- The chat quota check moved to the shared `usage.enforce()`.
+- Distress detection (chat and voice) also catches everyday phrasings such as "Ich will nicht mehr leben",
+  "Ich möchte sterben" and "I want to die", without flagging sentences like "Ich kann in der Wohnung nicht mehr leben".
+
 ## [0.6.0] - 2026-12-06 · Roleplays that understand you, real-metrics reports, premium UI
 ### Added
 - `speaking/roleplay.py`: roleplay understanding layer. Goals are matched without punctuation, umlauts or digits;

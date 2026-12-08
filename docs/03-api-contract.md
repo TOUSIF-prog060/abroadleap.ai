@@ -96,10 +96,16 @@ Flutter: use the `http` package with a streamed response and split lines (see do
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/v1/speaking/scenarios` | Scenario cards |
-| POST | `/v1/speaking/sessions` | Start `{ scenario_id }` → opening line + goals |
+| POST | `/v1/speaking/sessions` | Start `{ scenario_id, duration_min?, difficulty?, topic? }` → opening line + goals + settings (403 without voice consent, 429 at a limit) |
+| GET | `/v1/speaking/sessions?limit=&cursor=` | Practice history: own sessions, newest first; `next_cursor` for the next page (v0.7) |
+| GET | `/v1/speaking/sessions/{id}` | One session: settings, transcript, report (own; staff: same tenant) (v0.7) |
 | POST | `/v1/speaking/sessions/{id}/turns` | `{ text, confidence }` (transcript from device STT) → AI reply, goals, corrections |
 | POST | `/v1/speaking/sessions/{id}/end` | Feedback report |
-| POST | `/v1/speaking/pronunciation-check` | `{ target, heard, confidence }` → word-level score |
+| POST | `/v1/speaking/pronunciation-check` | `{ target, heard, confidence }` → word-level score (`target`/`heard` max 300 chars) |
+
+Session settings (v0.7): `duration_min` 1–30 (default: the scenario's typical length), `difficulty` `A1`·`A2`·`B1`
+(default: the scenario level), `topic` max 80 chars (free talk only; checked by the same safety filter as chat).
+Each recognition alternative in a turn is capped at 1000 characters (422 above that).
 
 The app does speech-to-text and text-to-speech on the device (browser Web Speech API; on mobile use
 `flutter_tts` for TTS and `speech_to_text` for STT in the Flutter app) and sends text only.
@@ -120,6 +126,20 @@ Types: `error`, `correct`, `drill_correct`, `test_correct`.
 `feedback` (corrections + goals, ~3 ms) → `sentence` × n (speak each immediately) → `done` (`ai_text`,
 `first_sentence_ms`, `total_ms`). Set `interrupted: true` when the learner talked over the AI.
 
+v0.7 additions to the stream:
+* `feedback.usage_warning`: `{ metric, scope, used, limit, level: "soft", message }` near a limit (else `null`).
+* `event: safety` `{ reason, escalated, message }` when the learner sounds in distress. Stop listening and show
+  `message` with the support panel; the following `done` has `session_paused: true`. Further turns get 409.
+* `done.session_ended: true` with `reason: "duration"` and `report` when the chosen duration is over.
+* `sentence.lang` (e.g. `en-US`) overrides the voice language for that sentence (safety replies are in English).
+
+### Consent (v0.7)
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/v1/consents` | `{ consents, required: { voice_processing: { active, version, guardian_required } } }` |
+| POST | `/v1/consents` | `{ type: "voice_processing", version, granted_by: "self" \| "guardian" }` → 201 record |
+| DELETE | `/v1/consents/{type}` | Withdraw; new voice sessions are refused until given again |
+
 ### Practice tests (v0.2)
 | Method | Path | Purpose |
 |---|---|---|
@@ -134,21 +154,33 @@ Types: `error`, `correct`, `drill_correct`, `test_correct`.
 | GET | `/v1/health` | Status + active providers (no auth) |
 | POST | `/v1/admin/providers/refresh` | Re-check the OpenAI key/model (e.g. after changing `.env`) |
 | POST | `/v1/admin/reindex/{tutor_id}` | Re-embed after switching embedding model |
-| GET | `/v1/admin/usage?days=30` | Calls, tokens, latency by feature/provider |
+| GET | `/v1/admin/usage?days=30&by_user=false` | Calls, tokens, latency, **voice minutes** by feature/provider (optionally per user) |
+| GET | `/v1/admin/notifications` | Staff: limits reached (soft/hard), one per tenant/student, metric and period (v0.7) |
+
+### Events (v0.7)
+Written to the `ai_events` outbox (a relay publishes them to the platform queue):
+| Type | Payload |
+|---|---|
+| `ai.safety.escalated` | `escalation_id, student_id, channel (chat\|voice), conversation_id, speaking_session_id` |
+| `ai.usage.threshold_reached` | `scope (user\|tenant), user_id, metric (daily_turns\|voice_minutes_day\|voice_minutes_month), level (soft\|hard), used, limit, period` |
 
 ## 3. Errors
 | Code | Meaning |
 |---|---|
 | 400 | Missing/invalid identity header or body |
 | 401 | Wrong `X-Service-Key` |
-| 403 | Role not allowed (e.g. student editing a tutor, student reading another student) |
+| 403 | Role not allowed (e.g. student editing a tutor, student reading another student); voice consent missing |
 | 404 | Not found **or belongs to another tenant/user** (deliberately indistinguishable) |
-| 409 | Duplicate source upload; speaking session already ended |
+| 409 | Duplicate source upload; speaking session already ended or paused for safety |
 | 413 | Upload too large (15 MB prototype limit) |
 | 422 | Unsupported file / validation error |
-| 429 | Daily tutor quota reached |
+| 429 | Usage limit reached (daily AI practice, daily voice minutes, tenant monthly voice minutes) |
 
-Error body: `{ "detail": "human readable message" }`.
+Error body: `{ "detail": "human readable message" }`. Some errors carry an object instead (v0.7):
+* 403 `{ "detail": { "code": "consent_required", "type": "voice_processing", "version", "guardian_required", "message" } }`
+* 403 `{ "detail": { "code": "guardian_consent_required", "message" } }` (self consent on a guardian-only tenant)
+* 429 `{ "detail": { "code": "usage_limit", "metric", "message", "report"? } }`; `report` is present when a running
+  speaking session was ended by the limit.
 
 ## 4. Versioning
 Paths are prefixed `/v1`. Breaking changes ship as `/v2` alongside `/v1` for at least one release.
