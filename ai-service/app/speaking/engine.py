@@ -529,6 +529,49 @@ def end_session(identity: Identity, session_id: str) -> dict[str, Any]:
     return report
 
 
+# ------------------------------------------------------------------------------------------- practice history
+def _summary(s: dict[str, Any]) -> dict[str, Any]:
+    sc = SCENARIOS.get(s["scenario_id"])
+    report = db.loads(s.get("report"), None)
+    last = s.get("ended_at") or s.get("metered_at") or s["started_at"]
+    return {"session_id": s["id"], "scenario_id": s["scenario_id"], "scenario": sc.title if sc else s["scenario_id"],
+            "mode": sc.mode if sc else None, "level": _level(s, sc) if sc else None, "status": s["status"],
+            "started_at": s["started_at"], "ended_at": s.get("ended_at"),
+            "duration_s": int(report["duration_s"]) if report and report.get("duration_s") is not None
+            else int(last - s["started_at"]),
+            "score": ((report or {}).get("score") or {}).get("overall")}
+
+
+def list_sessions(identity: Identity, limit: int = 20, cursor: str | None = None) -> dict[str, Any]:
+    """The caller's own sessions, newest first. `cursor` is the `next_cursor` of the previous page."""
+    sql = "SELECT * FROM speaking_sessions WHERE tenant_id=? AND student_id=?"
+    params: list[Any] = [identity.tenant_id, identity.user_id]
+    if cursor:
+        try:
+            ts, sid = cursor.split("|", 1)
+            params += [float(ts), float(ts), sid]
+        except ValueError:
+            raise HTTPException(400, "Invalid cursor") from None
+        sql += " AND (started_at < ? OR (started_at = ? AND id < ?))"
+    rows = db.query(sql + " ORDER BY started_at DESC, id DESC LIMIT ?", [*params, limit + 1])
+    page = rows[:limit]
+    nxt = f"{page[-1]['started_at']!r}|{page[-1]['id']}" if len(rows) > limit else None
+    return {"items": [_summary(s) for s in page], "next_cursor": nxt}
+
+
+def get_session(identity: Identity, session_id: str) -> dict[str, Any]:
+    """Transcript + report. Students: their own sessions only. Teachers/admins: sessions in their own tenant
+    (the same rule as chat transcripts). Anything else is a 404, so ids from other tenants reveal nothing."""
+    s = db.query_one("SELECT * FROM speaking_sessions WHERE id=? AND tenant_id=?", (session_id, identity.tenant_id))
+    if not s or (s["student_id"] != identity.user_id and not identity.is_staff):
+        raise HTTPException(404, "Session not found")
+    turns = db.query("SELECT speaker, text, confidence, created_at FROM speaking_turns WHERE session_id=? "
+                     "ORDER BY created_at, rowid", (session_id,))
+    return {**_summary(s), "student_id": s["student_id"],
+            "settings": (db.loads(s.get("state"), {}) or {}).get("settings"),
+            "transcript": turns, "report": db.loads(s.get("report"), None)}
+
+
 def pronunciation_check(target: str, heard: str, confidence: float | None,
                         alternatives: list[str] | None = None) -> dict[str, Any]:
     """Compare what the learner was asked to say with what speech recognition heard (best of the alternatives)."""

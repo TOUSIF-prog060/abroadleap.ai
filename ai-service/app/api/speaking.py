@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 
 from ..security import Identity, get_identity
@@ -23,6 +23,17 @@ def scenarios(identity: Identity = Depends(get_identity)):
 def start(body: SpeakingStart, identity: Identity = Depends(get_identity)):
     return engine.start_session(identity, body.scenario_id, body.tutor_id, body.duration_min, body.difficulty,
                                 body.topic)
+
+
+@router.get("/sessions", summary="Practice history: my speaking sessions, newest first (paginated)")
+def history(limit: int = Query(20, ge=1, le=100), cursor: str | None = Query(None, max_length=80),
+            identity: Identity = Depends(get_identity)):
+    return engine.list_sessions(identity, limit, cursor)
+
+
+@router.get("/sessions/{session_id}", summary="One session: transcript + report (own sessions; staff: same tenant)")
+def session_detail(session_id: str, identity: Identity = Depends(get_identity)):
+    return engine.get_session(identity, session_id)
 
 
 @router.post("/sessions/{session_id}/turns", summary="Send the learner's transcribed turn, get the AI reply")
