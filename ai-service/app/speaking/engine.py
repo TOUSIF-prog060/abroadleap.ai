@@ -15,8 +15,9 @@ from .. import db
 from ..knowledge import retriever
 from ..memory import extractor, store
 from ..providers.llm import LLMRequest, StreamStats, get_llm, stream_llm
+from ..safety import SafetyResult, check_input, clean_output
 from ..security import Identity
-from ..tutor.engine import load_tutor
+from ..tutor.engine import escalate, load_tutor
 from ..tutor.prompts import format_sources
 from . import offline_teacher, pronounce, roleplay, teacher, understand
 from . import report as speaking_report
@@ -138,7 +139,46 @@ def _pop_sentences(buf: str, final: bool = False, keep_tags: bool = False) -> tu
     if final and buf.strip():
         out.append(buf.strip())
         buf = ""
-    return [clean(x) for x in out if clean(x)], buf
+    # clean_output first (the safety layer's scaffolding filter needs the tags intact), then the speech clean-up
+    return [y for y in (clean(clean_output(x)) for x in out) if y], buf
+
+
+def screen(text: str, alternatives: list[str] | None = None) -> SafetyResult:
+    """The text tutor's safety check, run on the transcript AND every recognition alternative: a crisis
+    phrase the recogniser only offered as a second hearing still counts."""
+    main = check_input(text)
+    alts = [check_input(a) for a in (alternatives or []) if a and a.strip() and a != text]
+    hit = next((r for r in [main, *alts] if r.escalate), None)
+    if hit:
+        return hit
+    if not main.allowed:
+        return main
+    return SafetyResult(True, note=next((r.note for r in [main, *alts] if r.note), ""))
+
+
+async def _safety_stream(
+    identity: Identity, s: dict[str, Any], text: str, confidence: float | None,
+    alternatives: list[str] | None, safety: SafetyResult, timing: dict[str, Any] | None, t0: float,
+) -> AsyncIterator[dict[str, Any]]:
+    """No tutoring this turn. Distress: pause the session (no more turns), hand over to a human with the
+    last turns as context, and answer in English whatever the roleplay language is."""
+    session_id = s["id"]
+    if safety.escalate:
+        turn_id = _add_turn(identity, session_id, "learner", text, confidence,
+                            {**_timing(timing), "safety": safety.reason})
+        db.execute("UPDATE speaking_sessions SET status='paused_safety' WHERE id=?", (session_id,))
+        said = next((h for h in [text, *(alternatives or [])] if check_input(h).escalate), text)
+        last = db.query("SELECT speaker, text, created_at FROM speaking_turns WHERE session_id=? "
+                        "ORDER BY created_at DESC, rowid DESC LIMIT 5", (session_id,))
+        escalate(identity, "safety", said, channel="voice", speaking_session_id=session_id, message_id=turn_id,
+                 context=[{"role": t["speaker"], "text": t["text"]} for t in reversed(last)])
+        _add_turn(identity, session_id, "ai", safety.reply, None, {"safety": safety.reason})
+    yield {"event": "sentence", "text": safety.reply, "lang": "en-US"}
+    if safety.escalate:
+        yield {"event": "safety", "reason": safety.reason, "escalated": True, "message": safety.reply}
+    yield {"event": "done", "ai_text": safety.reply, "provider": "safety", "model": None, "practice": None,
+           "first_sentence_ms": None, "total_ms": round((time.perf_counter() - t0) * 1000, 1),
+           "session_paused": safety.escalate}
 
 
 async def learner_turn_stream(
@@ -150,11 +190,21 @@ async def learner_turn_stream(
             `sentence` (each speakable sentence as soon as it is complete), `done`."""
     t0 = time.perf_counter()
     s = _load_session(identity, session_id)
+    if s["status"] == "paused_safety":
+        raise HTTPException(409, "This session was paused for your safety. Your teacher has been told.")
     if s["status"] != "live":
         raise HTTPException(409, "Session already ended")
     sc = _scenario(s["scenario_id"])
+    # safety first (red line: distress -> stop tutoring, support guidance, alert a human), before any
+    # pronunciation check, roleplay logic or model call. Every recognition alternative is screened too.
+    safety = screen(text, alternatives)
+    if not safety.allowed:
+        async for ev in _safety_stream(identity, s, text, confidence, alternatives, safety, timing, t0):
+            yield ev
+        return
     if sc.mode == "teacher":
-        async for ev in _teacher_turn_stream(identity, s, sc, text, confidence, interrupted, t0, alternatives, timing):
+        async for ev in _teacher_turn_stream(identity, s, sc, text, confidence, interrupted, t0, alternatives, timing,
+                                             safety.note):
             yield ev
         return
     goals: dict[str, bool] = db.loads(s["goals_state"], {})
@@ -198,7 +248,7 @@ async def learner_turn_stream(
                    "Keep the chat going with a simple, personal question about daily life."),
         memory=store.memory_brief_for_prompt(identity.tenant_id, identity.user_id, sc.language, 2).replace("\n", " "),
     ) + ("\nThe learner interrupted you: respond to what they just said, don't finish your old sentence."
-         if interrupted else "")}]
+         if interrupted else "") + (f"\nNOTE: {safety.note}" if safety.note else "")}]
     for h in reversed(history):
         messages.append({"role": "user" if h["speaker"] == "learner" else "assistant", "content": h["text"]})
 
@@ -234,6 +284,7 @@ async def learner_turn_stream(
 async def _teacher_turn_stream(
     identity: Identity, s: dict[str, Any], sc: Scenario, text: str, confidence: float | None,
     interrupted: bool, t0: float, alternatives: list[str] | None = None, timing: dict[str, Any] | None = None,
+    note: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     """Teacher mode turn: check the repeat-after-me attempt, look up the course books, then stream a
     bilingual reply (English explanation, German in <de>, next phrase to repeat in <practice>)."""
@@ -296,6 +347,8 @@ async def _teacher_turn_stream(
     )
     if interrupted:
         system += "\nThe learner interrupted you: respond to what they just said, don't finish your old sentence."
+    if note:
+        system += f"\nNOTE: {note}"
     messages = [{"role": "system", "content": system}]
     for h in reversed(history):
         messages.append({"role": "user" if h["speaker"] == "learner" else "assistant", "content": h["text"]})
@@ -340,6 +393,8 @@ async def learner_turn(identity: Identity, session_id: str, text: str, confidenc
         if ev["event"] == "feedback":
             result.update({k: ev[k] for k in ("goals", "goals_completed_now", "scene_complete", "feedback",
                                               "pronunciation", "sources") if k in ev})
+        elif ev["event"] == "safety":
+            result["safety"] = {"reason": ev["reason"], "escalated": ev["escalated"]}
         elif ev["event"] == "done":
             result.update({"ai_text": ev["ai_text"], "provider": ev["provider"],
                            "first_sentence_ms": ev["first_sentence_ms"]})
@@ -355,7 +410,7 @@ def _clarity(confidences: list[float]) -> int | None:
 
 def end_session(identity: Identity, session_id: str) -> dict[str, Any]:
     s = _load_session(identity, session_id)
-    if s["status"] == "ended" and s["report"]:
+    if s["status"] in ("ended", "paused_safety") and s["report"]:
         return db.loads(s["report"])
     sc = _scenario(s["scenario_id"])
     data = speaking_report.build(identity.tenant_id, identity.user_id, s, sc)
@@ -397,8 +452,10 @@ def end_session(identity: Identity, session_id: str) -> dict[str, Any]:
         report["phrases_learned"] = data["phrases_learned"]
         report["phrases_to_review"] = data["phrases_to_review"]
         report["goals_completed"], report["goals_missed"] = [], []
-    db.execute("UPDATE speaking_sessions SET status='ended', ended_at=?, report=? WHERE id=?",
-               (db.now(), db.dumps(report), session_id))
+    # a safety pause stays visible to staff; the learner still gets the report
+    status = "paused_safety" if s["status"] == "paused_safety" else "ended"
+    db.execute("UPDATE speaking_sessions SET status=?, ended_at=?, report=? WHERE id=?",
+               (status, db.now(), db.dumps(report), session_id))
     return report
 
 

@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import HTTPException
 
-from .. import db
+from .. import db, events
 from ..config import settings
 from ..knowledge import retriever
 from ..memory import extractor, store
@@ -289,13 +289,26 @@ def _spawn_deep_analysis(identity, text, language, level, errors, ref_id, usage_
 
 
 def _escalate(identity: Identity, tutor: dict, conv_id: str, message_id: str | None, reason: str, question: str) -> str:
+    context = [{"role": m["role"], "text": m["content"]} for m in _history(conv_id, 3)][-5:]
+    return escalate(identity, reason, question, tutor_id=tutor["id"], conversation_id=conv_id, message_id=message_id,
+                    context=context)
+
+
+def escalate(identity: Identity, reason: str, question: str, *, channel: str = "chat", tutor_id: str | None = None,
+             conversation_id: str | None = None, speaking_session_id: str | None = None,
+             message_id: str | None = None, context: list[dict[str, Any]] | None = None) -> str:
+    """Hand over to a human (AI-FR-08), for chat and voice. Safety hand-overs also emit `ai.safety.escalated`."""
     esc_id = db.new_id("esc")
     db.execute(
-        "INSERT INTO tutor_escalations (id,tenant_id,tutor_id,conversation_id,message_id,student_id,reason,question,"
-        "created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-        (esc_id, identity.tenant_id, tutor["id"], conv_id, message_id, identity.user_id, reason, question[:2000],
-         db.now()),
+        "INSERT INTO tutor_escalations (id,tenant_id,tutor_id,conversation_id,speaking_session_id,channel,message_id,"
+        "student_id,reason,question,context,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (esc_id, identity.tenant_id, tutor_id, conversation_id, speaking_session_id, channel, message_id,
+         identity.user_id, reason, question[:2000], db.dumps(context or []), db.now()),
     )
+    if reason == "safety":
+        events.emit(identity.tenant_id, "ai.safety.escalated", {
+            "escalation_id": esc_id, "student_id": identity.user_id, "channel": channel,
+            "conversation_id": conversation_id, "speaking_session_id": speaking_session_id})
     return esc_id
 
 

@@ -71,7 +71,10 @@ function headers(json = true) {
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { ...headers(!(opts.body instanceof FormData)), ...(opts.headers || {}) } });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.detail?.message || (typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`));
+    err.status = res.status; err.detail = data.detail; throw err;
+  }
   return data;
 }
 function toast(msg, ms = 3200) {
@@ -410,6 +413,7 @@ async function startSession(id) {
     // tutor_id: teacher mode teaches from this tutor's course books (ignored by roleplay scenarios)
     session = await api("/v1/speaking/sessions", { method: "POST", body: JSON.stringify({ scenario_id: id, tutor_id: TUTOR_ID }) });
   } catch (e) { return toast(e.message); }
+  $("#supportPanel")?.classList.add("hidden");
   const isTeacher = session.scenario.mode === "teacher";
   session.practice = null;
   $("#speakInput").placeholder = isTeacher ? "Type a question in English, or the German phrase…" : "Type your answer in German…";
@@ -485,12 +489,29 @@ async function startSession(id) {
       onInterrupted: () => { currentAiTurn?.classList.add("cut"); currentAiTurn = null; },
       onNudge: () => { currentAiTurn = null; },
       onError: (m) => toast(m, 4500),
+      onSafety: (d) => showSupportPanel(d.message),
     },
   });
   // teacher lesson: Anna must finish the phrase (her own voice from the speakers used to cut her off); tap the orb to stop her
   $("#bargeIn").checked = !isTeacher;
   voice.bargeEnabled = $("#bargeIn").checked;
   await voice.start(session.ai_text);
+}
+
+// Safety red line: the session is paused on the server, the microphone is already released (voice.js).
+// Support guidance only, no tutoring and no automatic restart.
+function showSupportPanel(message) {
+  voice = null; session = null;
+  let p = $("#supportPanel");
+  if (!p) {
+    p = document.createElement("div"); p.id = "supportPanel"; p.className = "card support-panel"; p.setAttribute("role", "alertdialog");
+    $("#view-speaking").appendChild(p);
+  }
+  p.innerHTML = `<h2>Let's pause here</h2><p>${esc(message || "")}</p>
+    <p class="muted small">The practice session has stopped. A teacher at your institute has been told so someone can check in with you.</p>
+    <button class="primary" id="supportBack">Back to the Speaking Room</button>`;
+  $("#sessionView").classList.add("hidden"); $("#reportView").classList.add("hidden"); p.classList.remove("hidden");
+  $("#supportBack").onclick = () => { p.classList.add("hidden"); $("#scenarioPicker").classList.remove("hidden"); };
 }
 
 $("#startTeacher").onclick = () => startSession("teacher");
@@ -871,14 +892,14 @@ async function loadEscalations() {
   const list = await api("/v1/escalations");
   $("#escCount").textContent = list.length;
   $("#escList").innerHTML = list.length ? list.map((x) => `<div class="esc">
-      <div class="small muted">${esc(x.student_id)} · ${esc(x.reason)} · ${new Date(x.created_at * 1000).toLocaleString()}</div>
+      <div class="small muted">${esc(x.student_id)} · ${esc(x.reason)} · ${esc(x.channel || "chat")} · ${new Date(x.created_at * 1000).toLocaleString()}</div>
       <div class="q">${esc(x.question)}</div>
       <textarea rows="2" id="rep-${x.id}" placeholder="Your answer to the student"></textarea>
       <button class="ghost" data-esc="${x.id}">Send answer</button></div>`).join("") : "No open questions.";
   $$("[data-esc]").forEach((b) => b.onclick = async () => {
     const reply = $(`#rep-${b.dataset.esc}`).value.trim(); if (!reply) return;
     await api(`/v1/escalations/${b.dataset.esc}/resolve`, { method: "POST", body: JSON.stringify({ reply }) });
-    toast("Answer sent to the student's chat."); loadEscalations();
+    toast(list.find((x) => x.id === b.dataset.esc)?.conversation_id ? "Answer sent to the student's chat." : "Marked as handled."); loadEscalations();
   });
 }
 

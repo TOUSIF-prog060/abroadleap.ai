@@ -182,21 +182,36 @@ CREATE TABLE IF NOT EXISTS speaking_turns (
 );
 CREATE INDEX IF NOT EXISTS ix_turns_session ON speaking_turns(session_id, created_at);
 
+-- Handover to a human (AI-FR-08). Chat rows have tutor + conversation; voice rows have the speaking session.
 CREATE TABLE IF NOT EXISTS tutor_escalations (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
-  tutor_id TEXT NOT NULL,
-  conversation_id TEXT NOT NULL,
-  message_id TEXT,
+  tutor_id TEXT,
+  conversation_id TEXT,
+  speaking_session_id TEXT,
+  channel TEXT NOT NULL DEFAULT 'chat',   -- chat | voice
+  message_id TEXT,                -- chat message or speaking turn id
   student_id TEXT NOT NULL,
   reason TEXT NOT NULL,           -- student_request | no_source | safety | stuck
   question TEXT,
+  context TEXT,                   -- JSON: last turns before the handover
   status TEXT NOT NULL DEFAULT 'open',
   teacher_reply TEXT,
   created_at REAL NOT NULL,
   resolved_at REAL
 );
 CREATE INDEX IF NOT EXISTS ix_esc_tutor ON tutor_escalations(tenant_id, tutor_id, status);
+
+-- Domain event outbox (client events, e.g. ai.safety.escalated). A relay publishes new rows to the platform queue.
+CREATE TABLE IF NOT EXISTS ai_events (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '{}',
+  created_at REAL NOT NULL,
+  published_at REAL
+);
+CREATE INDEX IF NOT EXISTS ix_events_tenant ON ai_events(tenant_id, type, created_at);
 
 CREATE TABLE IF NOT EXISTS assessment_attempts (
   id TEXT PRIMARY KEY,
@@ -257,6 +272,9 @@ _ADDED_COLUMNS = {
     "speaking_sessions": [("state", "TEXT NOT NULL DEFAULT '{}'")],
     # v0.6: real per-turn measurements for the speaking report (timing, German share, goals, pronunciation)
     "speaking_turns": [("meta", "TEXT NOT NULL DEFAULT '{}'")],
+    # v0.7: voice escalations (no tutor / conversation), with the turns before the handover as context
+    "tutor_escalations": [("speaking_session_id", "TEXT"), ("channel", "TEXT NOT NULL DEFAULT 'chat'"),
+                          ("context", "TEXT")],
 }
 
 
@@ -266,6 +284,26 @@ def _migrate(conn: sqlite3.Connection) -> None:
         for name, ddl in cols:
             if name not in existing:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+    _relax_not_null(conn, "tutor_escalations", ("tutor_id", "conversation_id"))
+
+
+def _relax_not_null(conn: sqlite3.Connection, table: str, columns: tuple[str, ...]) -> None:
+    """v0.7: voice escalations have no tutor / conversation. SQLite can't drop NOT NULL in place, so an older
+    table is rebuilt from the current SCHEMA definition and its rows are copied over."""
+    info = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    if not any(r[1] in columns and r[3] for r in info):
+        return
+    old_cols = [r[1] for r in info]
+    start = SCHEMA.index(f"CREATE TABLE IF NOT EXISTS {table} (")
+    ddl = SCHEMA[start:SCHEMA.index(");", start) + 2]
+    conn.execute(f"ALTER TABLE {table} RENAME TO {table}_v06")
+    conn.execute(f"DROP INDEX IF EXISTS ix_esc_tutor")
+    conn.execute(ddl)
+    new_cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    keep = ", ".join(c for c in old_cols if c in new_cols)
+    conn.execute(f"INSERT INTO {table} ({keep}) SELECT {keep} FROM {table}_v06")
+    conn.execute(f"DROP TABLE {table}_v06")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_esc_tutor ON tutor_escalations(tenant_id, tutor_id, status)")
 
 
 def init_db() -> None:

@@ -114,8 +114,11 @@ def ask_teacher(tutor_id: str, body: AskTeacherRequest, identity: Identity = Dep
 @router.get("/escalations", summary="Teacher inbox of escalated questions")
 def list_escalations(status: str = "open", identity: Identity = Depends(get_identity)):
     require_staff(identity)
-    return db.query("SELECT * FROM tutor_escalations WHERE tenant_id=? AND status=? ORDER BY created_at DESC",
+    rows = db.query("SELECT * FROM tutor_escalations WHERE tenant_id=? AND status=? ORDER BY created_at DESC",
                     (identity.tenant_id, status))
+    for r in rows:
+        r["context"] = db.loads(r.get("context"), [])
+    return rows
 
 
 @router.post("/escalations/{escalation_id}/resolve", summary="Teacher answers an escalation")
@@ -127,9 +130,11 @@ def resolve_escalation(escalation_id: str, body: ResolveEscalation, identity: Id
     with db.tx() as conn:
         conn.execute("UPDATE tutor_escalations SET status='resolved', teacher_reply=?, resolved_at=? WHERE id=?",
                      (body.reply, db.now(), escalation_id))
-        conn.execute(
-            "INSERT INTO messages (id,tenant_id,conversation_id,role,content,provider,created_at) VALUES (?,?,?,?,?,?,?)",
-            (db.new_id("msg"), identity.tenant_id, esc["conversation_id"], "assistant",
-             f"Your teacher replied: {body.reply}", "teacher", db.now()),
-        )
+        if esc["conversation_id"]:  # voice hand-overs have no chat to post into; the reply stays on the ticket
+            conn.execute(
+                "INSERT INTO messages (id,tenant_id,conversation_id,role,content,provider,created_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (db.new_id("msg"), identity.tenant_id, esc["conversation_id"], "assistant",
+                 f"Your teacher replied: {body.reply}", "teacher", db.now()),
+            )
     return {"ok": True}

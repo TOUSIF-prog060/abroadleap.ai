@@ -470,3 +470,8 @@ th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: u
   .hero-avatar { width: 84px; height: 84px; }
   .rep-hero { grid-template-columns: 1fr; padding: 22px; }
 }
+
+/* v0.7 safety: support guidance after a distress message (session paused, no tutoring) */
+.support-panel { max-width: 640px; margin: 32px auto; padding: 28px; border-left: 4px solid var(--amber, #f59e0b); }
+.support-panel h2 { margin-top: 0; }
+.support-panel p { line-height: 1.55; }

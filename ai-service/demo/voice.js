@@ -89,7 +89,7 @@
   class VoiceConversation {
     /**
      * opts: { session, headers(), canvas, level, callbacks: {onState, onUserText, onInterim, onFeedback,
-     *         onAiSentence, onAiDone, onLatency, onError, onNudge} }
+     *         onAiSentence, onAiDone, onLatency, onError, onNudge, onSafety} }
      */
     constructor(opts) {
       this.o = opts; this.cb = opts.callbacks || {};
@@ -348,7 +348,11 @@
             const ev = (block.match(/^event: (.*)$/m) || [])[1];
             const data = JSON.parse((block.match(/^data: (.*)$/m) || [])[1] || "{}");
             if (ev === "feedback") this.cb.onFeedback?.(data);
-            else if (ev === "sentence") this.enqueue(data.text);
+            else if (ev === "sentence") this.enqueue(data.text, false, data.lang);
+            else if (ev === "safety") {
+              // distress: stop tutoring now. No more listening or speaking, microphone released, no auto-restart.
+              this.stop(); this.setState("paused"); this.cb.onSafety?.(data); return;
+            }
             else if (ev === "done") {
               // teacher asked the learner to repeat a German phrase: recognise the next turn in German
               this.practice = data.practice || null;
@@ -394,8 +398,9 @@
     // Every part goes into the browser's speech queue right away: the engine plays them back to back (and online
     // voices fetch the next part while the current one plays), so there is no pause between English and German
     // and the hand-off to the learner happens the moment the last part ends.
-    enqueue(text, isOpening = false) {
-      const parts = this.segments(text);
+    enqueue(text, isOpening = false, lang = null) {
+      // `lang` from the server overrides the scene language (safety guidance is always English)
+      const parts = lang ? [{ say: text, lang, slow: false }] : this.segments(text);
       this.cb.onAiSentence?.(text, isOpening);
       if (!("speechSynthesis" in window)) { if (this.streamDone !== false) this.listen(true); return; }
       parts.forEach((p, i) => this.speakPart({ ...p, caption: i === 0 ? text : null }));
