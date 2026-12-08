@@ -21,7 +21,8 @@ def scenarios(identity: Identity = Depends(get_identity)):
 
 @router.post("/sessions", status_code=201, summary="Start a speaking session (returns the AI's opening line)")
 def start(body: SpeakingStart, identity: Identity = Depends(get_identity)):
-    return engine.start_session(identity, body.scenario_id, body.tutor_id)
+    return engine.start_session(identity, body.scenario_id, body.tutor_id, body.duration_min, body.difficulty,
+                                body.topic)
 
 
 @router.post("/sessions/{session_id}/turns", summary="Send the learner's transcribed turn, get the AI reply")

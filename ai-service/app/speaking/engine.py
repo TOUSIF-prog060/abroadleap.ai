@@ -59,20 +59,46 @@ def _limit_error(lim: usage.LimitReached, report: dict[str, Any] | None = None) 
     return HTTPException(429, detail)
 
 
-def start_session(identity: Identity, scenario_id: str, tutor_id: str | None = None) -> dict[str, Any]:
+MAX_DURATION_MIN = 30   # scenarios only have a typical length (`minutes`), no maximum of their own yet
+
+
+def _session_settings(identity: Identity, sc: Scenario, duration_min: int | None, difficulty: str | None,
+                      topic: str | None) -> dict[str, Any]:
+    """Phase 1 doc 8.2: configurable duration, topic and difficulty."""
+    if topic is not None:
+        topic = topic.strip()
+        if sc.id != "free_talk":
+            raise HTTPException(422, "A topic can only be chosen for free conversation (free_talk).")
+        safety = check_input(topic)
+        if safety.escalate:  # a distress phrase typed as the topic still reaches a human
+            escalate(identity, "safety", topic, channel="voice")
+        if not safety.allowed or safety.note:
+            raise HTTPException(422, {"code": "topic_rejected", "message": safety.reply if not safety.allowed else
+                                      "Please choose a different topic, for example 'my weekend' or 'food'."})
+    return {"duration_min": min(duration_min, MAX_DURATION_MIN) if duration_min else None,
+            "difficulty": difficulty or sc.level, "topic": topic or None}
+
+
+def _level(s: dict[str, Any], sc: Scenario) -> str:
+    return ((db.loads(s.get("state"), {}) or {}).get("settings") or {}).get("difficulty") or sc.level
+
+
+def start_session(identity: Identity, scenario_id: str, tutor_id: str | None = None, duration_min: int | None = None,
+                  difficulty: str | None = None, topic: str | None = None) -> dict[str, Any]:
     sc = _scenario(scenario_id)
     consent.require_voice(identity)  # 403 consent_required (guardian-only tenants: a guardian's consent)
     try:
         usage.enforce(identity, voice=True)
     except usage.LimitReached as lim:
         raise _limit_error(lim) from None
+    settings_ = _session_settings(identity, sc, duration_min, difficulty, topic)
     session_id = db.new_id("spk")
     goals = {g.id: False for g in sc.goals}
-    state: dict[str, Any] = {}
+    state: dict[str, Any] = {"settings": settings_}
     if sc.mode == "teacher":
         if tutor_id:
             load_tutor(identity, tutor_id)  # tenant-scoped: 404 / 403 if the student can't use these books
-        state = {"tutor_id": tutor_id, "target": None, "attempts": 0, "learned": [], "review": []}
+        state.update({"tutor_id": tutor_id, "target": None, "attempts": 0, "learned": [], "review": []})
     db.execute(
         "INSERT INTO speaking_sessions (id,tenant_id,student_id,scenario_id,goals_state,state,started_at) "
         "VALUES (?,?,?,?,?,?,?)",
@@ -84,7 +110,7 @@ def start_session(identity: Identity, scenario_id: str, tutor_id: str | None = N
         opening = "Hallo, schön, dich wiederzusehen! Wie geht's dir heute?"
     _add_turn(identity, session_id, "ai", opening, None)
     return {"session_id": session_id, "scenario": sc.public(), "ai_text": opening, "goals": goals,
-            "returning": bool(past)}
+            "returning": bool(past), "settings": settings_}
 
 
 def _add_turn(identity: Identity, session_id: str, speaker: str, text: str, confidence: float | None,
@@ -193,6 +219,21 @@ async def _safety_stream(
            "session_paused": safety.escalate}
 
 
+TIME_UP_TEACHER = "That's our time for today. You did really well! Here is your report."
+
+
+async def _time_up_stream(identity: Identity, s: dict[str, Any], sc: Scenario, text: str, confidence: float | None,
+                          timing: dict[str, Any] | None, t0: float) -> AsyncIterator[dict[str, Any]]:
+    _add_turn(identity, s["id"], "learner", text, confidence, {**_timing(timing), "words": len(text.split())})
+    closing = TIME_UP_TEACHER if sc.mode == "teacher" else teacher.clean_markup(sc.closing)
+    _add_turn(identity, s["id"], "ai", closing, None, {"time_up": True})
+    yield {"event": "sentence", "text": closing}
+    report = end_session(identity, s["id"])
+    yield {"event": "done", "ai_text": closing, "provider": "session", "model": None, "practice": None,
+           "first_sentence_ms": None, "total_ms": round((time.perf_counter() - t0) * 1000, 1),
+           "session_ended": True, "reason": "duration", "report": report}
+
+
 async def learner_turn_stream(
     identity: Identity, session_id: str, text: str, confidence: float | None, interrupted: bool = False,
     alternatives: list[str] | None = None, timing: dict[str, Any] | None = None,
@@ -221,6 +262,12 @@ async def learner_turn_stream(
         usage_warning = usage.enforce(identity, voice=True, metered_turn=True)
     except usage.LimitReached as lim:
         raise _limit_error(lim, end_session(identity, session_id)) from None
+    # chosen duration has passed: this turn closes the scene and the session ends with its report
+    duration = ((db.loads(s.get("state"), {}) or {}).get("settings") or {}).get("duration_min")
+    if duration and db.now() - s["started_at"] >= duration * 60:
+        async for ev in _time_up_stream(identity, s, sc, text, confidence, timing, t0):
+            yield ev
+        return
     if sc.mode == "teacher":
         async for ev in _teacher_turn_stream(identity, s, sc, text, confidence, interrupted, t0, alternatives, timing,
                                              safety.note, usage_warning):
@@ -259,12 +306,14 @@ async def learner_turn_stream(
     history = db.query("SELECT speaker, text FROM speaking_turns WHERE session_id=? ORDER BY created_at DESC LIMIT 10",
                        (session_id,))
     messages = [{"role": "system", "content": SPEAK_SYSTEM.format(
-        persona=sc.persona, setting=sc.setting, level=sc.level,
+        persona=sc.persona, setting=sc.setting, level=_level(s, sc),
         signals=roleplay.signals_for_prompt(u, sc, goals),
         detected="; ".join(f'"{e.span}" -> "{e.fix}"' for e in u.errors) or "none",
         open_goals=", ".join(g.text for g in open_goals) or "all done",
         next_hint=(f"Steer naturally toward: {nxt.text} (a sentence they could use: {nxt.say})." if nxt else
                    f"All goals are done: close the scene warmly, e.g. '{sc.closing}'" if sc.goals else
+                   f"Keep the chat going about the learner's chosen topic ({topic}) with a simple, personal question."
+                   if (topic := (state.get("settings") or {}).get("topic")) else
                    "Keep the chat going with a simple, personal question about daily life."),
         memory=store.memory_brief_for_prompt(identity.tenant_id, identity.user_id, sc.language, 2).replace("\n", " "),
     ) + ("\nThe learner interrupted you: respond to what they just said, don't finish your old sentence."
@@ -361,7 +410,7 @@ async def _teacher_turn_stream(
     history = db.query("SELECT speaker, text FROM speaking_turns WHERE session_id=? ORDER BY created_at DESC LIMIT 10",
                        (session_id,))
     system = teacher.TEACHER_SYSTEM.format(
-        persona=sc.persona, level=sc.level, attempt=teacher.attempt_brief(attempt),
+        persona=sc.persona, level=_level(s, sc), attempt=teacher.attempt_brief(attempt),
         sources_rule=teacher.SOURCES_RULE_GROUNDED if grounded else teacher.SOURCES_RULE_NONE,
         sources=format_sources(hits) if grounded else "(none)",
         memory=store.memory_brief_for_prompt(identity.tenant_id, identity.user_id, sc.language, 2).replace("\n", " "),
@@ -459,7 +508,7 @@ def end_session(identity: Identity, session_id: str) -> dict[str, Any]:
     focus = ([t["label"] for t in m["by_type"]][:3]
              or [s_["label"] for s_ in prof["skills"] if s_["status"] != "strong"][:2])
     report = {
-        "session_id": session_id, "scenario": sc.title, "scenario_id": sc.id, "level": sc.level, "mode": sc.mode,
+        "session_id": session_id, "scenario": sc.title, "scenario_id": sc.id, "level": _level(s, sc), "mode": sc.mode,
         "duration_s": int(db.now() - s["started_at"]),
         **{k: data[k] for k in ("learner_turns", "words_spoken", "goals_completed", "goals_missed", "corrections",
                                 "metrics", "score", "fix_next", "turn_review")},

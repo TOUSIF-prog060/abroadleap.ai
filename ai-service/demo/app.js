@@ -555,6 +555,12 @@ async function startSession(id) {
       onNudge: () => { currentAiTurn = null; },
       onError: (m) => toast(m, 4500),
       onSafety: (d) => showSupportPanel(d.message),
+      onEnded: (d) => {   // the chosen session length has passed: the server ended it with the report
+        if (!session) return;
+        const sc = session.scenario; voice = null; session = null;
+        $("#sessionView").classList.add("hidden"); $("#reportView").classList.remove("hidden");
+        renderReport(d.report, { lang: sc.speech_lang, target: sc.target_lang || sc.speech_lang, teach: sc.mode === "teacher" });
+      },
       onLimit: (d) => {   // hard usage limit: the server already ended the session; show its report
         toast(d.message || "Usage limit reached.", 6000);
         const sc = session.scenario; voice = null; session = null;

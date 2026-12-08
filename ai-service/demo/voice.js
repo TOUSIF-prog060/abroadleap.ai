@@ -89,7 +89,7 @@
   class VoiceConversation {
     /**
      * opts: { session, headers(), canvas, level, callbacks: {onState, onUserText, onInterim, onFeedback,
-     *         onAiSentence, onAiDone, onLatency, onError, onNudge, onSafety, onLimit} }
+     *         onAiSentence, onAiDone, onLatency, onError, onNudge, onSafety, onLimit, onEnded} }
      */
     constructor(opts) {
       this.o = opts; this.cb = opts.callbacks || {};
@@ -144,6 +144,14 @@
       this.abort?.abort(); this.stopRecognition(true);
       this.cancelSpeech(); this.orb.setState("idle"); this.orb.stop();
       this.stream?.getTracks().forEach((t) => t.stop()); this.ac?.close().catch(() => {});
+    }
+
+    // run `fn` once the speech queue is empty (or after 15 s at most)
+    whenQuiet(fn) {
+      const t0 = performance.now();
+      const check = () => (!("speechSynthesis" in window) || !speechSynthesis.speaking || performance.now() - t0 > 15000)
+        ? (this.stop(), fn()) : setTimeout(check, 200);
+      setTimeout(check, 300);
     }
 
     togglePause() {
@@ -365,6 +373,8 @@
               this.recLang = this.practice ? (data.target_lang || this.targetLang) : this.lang;
               this.cb.onPractice?.(this.practice);
               this.cb.onAiDone?.(data);
+              // the chosen duration has passed: the server closed the scene; let the closing line finish, then the report
+              if (data.session_ended) { this.ended = data; this.active = false; this.stopRecognition(true); this.whenQuiet(() => this.cb.onEnded?.(data)); }
             }
             else if (ev === "error") throw new Error(data.message);
           }

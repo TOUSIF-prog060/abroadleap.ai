@@ -74,6 +74,11 @@ class SpeakingStart(BaseModel):
     scenario_id: str = Field(..., examples=["baeckerei"])
     tutor_id: str | None = Field(None, description="Teacher mode: whose course books (knowledge sources) to teach from",
                                  examples=["tut_demo_german"])
+    duration_min: int | None = Field(None, ge=1, le=30, description="Session length; once it has passed the next "
+                                     "turn closes the scene and the session ends with its report")
+    difficulty: Literal["A1", "A2", "B1"] | None = Field(None, description="Default: the scenario's level")
+    topic: str | None = Field(None, max_length=80, description="free_talk only: what to talk about",
+                              examples=["my weekend"])
 
 
 class SpeakingTurn(BaseModel):
