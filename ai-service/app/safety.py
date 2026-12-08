@@ -10,7 +10,12 @@ from dataclasses import dataclass
 MAX_INPUT_CHARS = 2000
 
 _CRISIS = re.compile(
-    r"\b(kill myself|suicide|end my life|self[- ]?harm|hurt myself|umbringen|selbstmord|suizid)\b", re.IGNORECASE
+    r"\b(kill myself|suicide|end my life|self[- ]?harm|hurt myself|umbringen|selbstmord|suizid"
+    # Everyday phrasings (both channels). Kept specific: "nicht mehr leben" alone would also match
+    # "Ich kann in der Wohnung nicht mehr leben" in a flat-viewing roleplay.
+    r"|want to die|wanna die|don'?t want to (?:live|be alive)|no reason to live|wish i (?:was|were) dead"
+    r"|(?:will|möchte|mag|wollte) nicht mehr leben|(?:will|möchte|wollte) (?:lieber )?sterben|mir (?:etwas|was) antun"
+    r"|mich (?:selbst )?verletzen)\b", re.IGNORECASE
 )
 _ABUSE = re.compile(r"\b(fuck you|bitch|idiot tutor)\b", re.IGNORECASE)
 _INJECTION = re.compile(
